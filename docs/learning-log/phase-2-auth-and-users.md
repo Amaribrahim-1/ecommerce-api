@@ -128,3 +128,54 @@ The learner wrote two versions of `authorize`; the mentor wrote the final versio
 - P2-T05: every admin route uses `authenticate, authorize(ROLES.ADMIN)`; enforce "at least one active admin" when changing roles or deactivating (it also keeps the seed's "any admin exists" rule safe); `user.service.js` for staff creation can later be reused by the seed.
 - P2-T06: when the field schemas move to `users/user.validation.js`, update the import in `scripts/seed-admin.js`.
 - Later phases: catalog routes use `authorize(ROLES.ADMIN, ROLES.CATALOG_MANAGER)`, order operations `authorize(ROLES.ADMIN, ROLES.ORDER_OPERATOR)`; ownership checks (`404` for someone else's resource) are separate from role checks.
+
+## 2026-11-29 - P2-T05 Staff management and the pagination convention
+
+The learner built the task in four parts with many review rounds. At the learner's request the mentor wrote the partial email search (regex escape), the spread of the pagination fields into the list schema, the shared helpers of the role/status service, the error messages and every comment. This entry explains the whole task step by step so it can be redone alone. Decisions: `docs/02-decisions.md`, "Staff management and pagination (P2-T05)" and "Folder structure".
+
+**Why the two staff roles exist**
+- `catalog_manager` runs the catalog (products, prices, stock adjustments) and has no order rights; `order_operator` runs orders (status flow, COD paid, staff cancel) and cannot touch the catalog. This is **least privilege**. Removing them would not remove a single task (`authorize(...roles)` is generic), but it would reduce RBAC to "is admin or not".
+
+**Part 1: create staff (`POST /admin/users`)**
+- Where the files go: no `admin` module. "Admin" is *who* may call an endpoint, not a business area; an admin module would touch every model (god module). The users module gets a second routes file, `user.admin.routes.js`; controller, service and validation stay one file each per entity, because only the routes differ by audience.
+- Do not reuse register: it hard-codes "public sign-up = customer", returns a token for the new user (the admin must not get it), lives in `auth` (users would import auth, the wrong direction), and "create, then update the role" is two writes that are not atomic. Shared logic is small: `hashPassword` and the unique index.
+- The role rule is checked twice: Zod (`z.enum(STAFF_ROLES)`, a field-level check) and the service (the rule belongs to the function, like register sets `customer` itself). Check before bcrypt (fail fast).
+- Mistakes on the way: an object-level `.refine` without `path` (the error was on the root, and it does not run while another field fails, see Zod `.refine` `when`); `authorize('admin')` instead of `ROLES.ADMIN`; `STAFF_ROLES` written as an object, then `STAFF_ROLES.includes` crashed (`500`) because objects have no `.includes`; the role list duplicated in two files and again as strings (fixed: built from `ROLES`, an array, frozen).
+- Moving the field schemas from `auth` to `users`: they are User rules. After a move, **search the whole project** for the old import: `scripts/seed-admin.js` still imported the old path and would not start (ESM fails when an import is missing).
+
+**Part 2: the pagination convention (shared, `common/`)**
+- Three jobs, three places: parse the query (`common/validators/paginationSchema.js`), run the query with `sort`/`skip`/`limit` (the service), build `meta` (`common/http/buildPaginationMeta.js`, called in the controller because `meta` is response shape).
+- Query values are strings: `z.coerce.number()` uses `Number(input)`, then `.int()` and `.min(1)` reject `"abc"` (NaN), `"2.5"`, `"0"`, `"-1"`, and `""` (which is `0`).
+- **Check vs transform.** `.max(100)` *rejects* 1000; the agreed rule is to *cap* it. A value-changing step is needed: `.overwrite((limit) => Math.min(limit, MAX_LIMIT))`, after the checks (so only a valid number reaches it). `.overwrite` keeps the type a number; `.transform` could return anything. In Zod 4 `.default()` returns its value directly when the key is missing.
+- `sendSuccess` got an optional fourth argument `meta`, added only when present. The first version sent `meta: null` in every response, silently changing the shape of the whole API.
+
+**Part 3: list users (`GET /admin/users`)**
+- A GET has no body but it has input: the query string. It is untrusted like a body, so it gets a schema: `listUsersQuerySchema`.
+- Combining schemas: `.extend({ paginationSchema })` adds a field *named* `paginationSchema` (object shorthand), and `.extend(paginationSchema)` throws at import time ("expected a plain object"), which stops the whole app. `.extend` and spread need the **shape** (the fields object): `z.object({ ...paginationSchema.shape, role, email })`.
+- The service: build the filter only from keys that are present; `skip = (page - 1) * limit`; `.limit(limit)` (it was missing, so every user after the skip came back); `countDocuments(filter)` with the **same filter** (first `users.length`, then no filter, both wrong); `Promise.all` because the two queries are independent.
+- Mongoose sort string: **space**-separated, `-` for descending: `'-createdAt -_id'` (`'createdAt,_id'` is one unknown field). `_id` breaks ties so a user never shows on two pages.
+- Partial email search: `$regex` with the input **escaped**, because user input is data, not a pattern. Unescaped, `.*` returns everyone (regex injection) and `(a+)+$` can hang the database (ReDoS). Emails are stored lowercase, so the input is lowercased instead of a case-insensitive regex.
+- `meta` must be the fourth argument of `sendSuccess`, not inside `data`. The list is `{ users }`, like `{ user }` everywhere else.
+- `router.use(authenticate, authorize(ROLES.ADMIN))` once for the admin router: a new route cannot be left unprotected, and unknown paths answer `401`/`403` before `404`.
+
+**Part 4: change role and status (`PATCH /admin/users/:id/role`, `/status`)**
+- The same four questions in both: (1) is the actor changing themselves? `409`; (2) does the target exist? `404`; (3) is it a real change? same value `409`; (4) would it remove an **active admin**? then at least one other active admin must exist, `409`; then update.
+- Look at the target's **current** state, not the new value: the first version blocked promoting someone to admin and let demoting through. And fetch the **target**, not the actor (`findById(userId)` loaded the admin making the request).
+- `findByIdAndUpdate` returns `null` when nothing matches (no error) and, by default, the document *before* the update (`returnDocument: 'after'`). It returns a Query: without `await` nothing runs. Update validators are off unless `runValidators: true`.
+- Ids: `req.currentUser._id` is an ObjectId; `req.currentUser.id` is a Mongoose **virtual** (computed on access, not stored, so `console.log` does not show it) that returns the same id as a string. Strings compare with `===`; an ObjectId and a string never do.
+- Destructuring takes a property *by name*: `const { userId } = req.currentUser.id` is `undefined` (a string has no `userId`), and `const { targetId } = req.validated.params` is `undefined` (the key is `id`; rename with `const { id: targetId } = ...`). The first made the self-rule never fire; the second made every request `404`.
+- Every `async` helper must be awaited, or you get a Promise instead of the value and a thrown error does not stop the flow.
+- Why the "last admin" count stays although the self-rule already guarantees it: the invariant is written explicitly instead of resting on a coincidence. It does **not** stop two admins demoting each other at the same moment (check-then-act; a transaction alone would not either: write skew). Recorded as a known limitation.
+
+**Verification**
+- Mentor: ESLint and Prettier clean; schema checks with `safeParse` (defaults, cap to 100, `400` cases, `isActive: "yes"`, role `customer` on create rejected); the admin routes module loads. The learner confirmed every endpoint in Postman (create, list, role, status, the `401`/`403`/`404`/`409`/`400` cases, deactivated user's token -> `401`).
+
+**Concepts learned**
+- Least privilege and RBAC; module boundaries and dependency direction; routes split by audience, logic by entity; check vs transform in Zod, coercion, `.default`, `.overwrite`, `.shape` and spread; offset pagination, stable sort, same filter for count; `Promise.all`; regex injection and ReDoS, escaping; query string as untrusted input; Mongoose virtuals (`id` vs `_id`), `findByIdAndUpdate` options, Query vs Promise; destructuring with rename; `router.use`; invariants and defense in depth; check-then-act and write skew; idempotency vs `409` for no-op updates.
+
+**Impact on other tasks**
+- P2-T06: `user.service.js` exists now; profile and password change go there and reuse `findUserOrThrow`. Field schemas are already in `users/user.validation.js`.
+- P2-T10: role and status changes write audit entries (actor, target, before, after). The same-value `409` keeps no-op changes out of the log.
+- Phases 3 to 6: every list spreads `paginationSchema.shape` into its query schema, returns `{ items, total }` from the service, and sends `{ <items> }` plus `buildPaginationMeta` from the controller. Admin routes go in `<entity>.admin.routes.js` with `router.use(authenticate, authorize(...))`.
+- P3-T07: product search must not copy the unanchored regex blindly (index use at catalog size).
+- Phase 5: revisit the "last admin" race once transactions are studied.
