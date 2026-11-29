@@ -15,7 +15,7 @@ import {
   nameSchema,
   passwordSchema,
   phoneSchema,
-} from '../src/modules/auth/auth.validation.js';
+} from '../src/modules/users/user.validation.js';
 import { hashPassword } from '../src/modules/users/password.service.js';
 import { User } from '../src/modules/users/user.model.js';
 
