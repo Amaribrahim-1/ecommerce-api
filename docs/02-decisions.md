@@ -99,7 +99,7 @@
 - `/health` does not report the DB state for now (optional in the task).
 
 ### Response and error shape (P1-T05)
-- **Success:** `{ "status": "success", "data": <payload or null> }`, sent only through `sendSuccess(res, statusCode, data)`. List endpoints will add a sibling `meta` key for pagination in P2-T05 (not implemented yet).
+- **Success:** `{ "status": "success", "data": <payload or null> }`, sent only through `sendSuccess(res, statusCode, data, meta?)`. List endpoints add a sibling `meta` key for pagination (since P2-T05, see "Staff management and pagination"); every other response has no `meta` key at all.
 - **Error:** `{ "status": "fail" | "error", "message": "..." }`. `fail` = client-side problem (4xx), `error` = server-side (5xx). The naming follows the JSend convention (community convention, not an Express rule).
 - **Reserved extension:** an optional `details` array on the error shape for field-level validation errors (P1-T06). It is absent for all other errors.
 - **Development only:** a `stack` key is added when `NODE_ENV=development`. Never in production or test.
@@ -213,7 +213,8 @@ scripts/                     seed and other scripts, outside src
 - **Naming:** file inside a module `<entity>.<layer>.js` (entity singular); module folder plural; file in `common` camelCase named after its export; file holding a class PascalCase (`AppError.js`); Model PascalCase singular; function camelCase starting with a verb; constant UPPER_SNAKE.
 - **Boundaries (community convention):** a module imports another module's **service or model only**, never its controller or routes. Dependencies go one way (`auth` depends on `users`, not the reverse). No `index.js` per module for now (easy to create circular imports).
 - **Docs layout:** core reading stays flat and numbered at the top of `docs/` (`00-project-brief.md`, `01-scope.md`, `02-decisions.md`); grouped material lives in folders: `tasks/`, `design/`, `source/` and `learning-log/` (one file per phase, named like the matching task file, for example `learning-log/phase-2-auth-and-users.md`).
-- **To decide in P2-T05:** admin endpoints (`/admin/users`) in a second routes file of the users module (for example `user.admin.routes.js`, recommended) or a separate module.
+- **Admin endpoints (decided in P2-T05):** a second routes file inside the owning module, `<entity>.admin.routes.js` (first one: `users/user.admin.routes.js`, mounted at `/admin/users`). No `admin` module: "admin" is who may call an endpoint (`authorize`), not a business area, and an admin module would grow into a god module touching every model. Only the routes are split; controller, service and validation files stay shared per entity. Later phases follow the same pattern (for example `catalog/product.admin.routes.js`).
+- **User field schemas live in `users/user.validation.js`** (moved from `auth` in P2-T05): name, email, phone and password rules belong to the User entity. `auth.validation.js` and `scripts/seed-admin.js` import them, so the dependency stays `auth -> users`.
 
 ### Register and access tokens (P2-T02)
 Chosen by the mentor at the learner's request; the learner may revisit any of them. Sources: jsonwebtoken README (Context7, `/auth0/node-jsonwebtoken`), Zod v4 docs (zod.dev), Express 5 migration guide, NIST SP 800-63B-4 and OWASP cheat sheets (through web search, partly secondary sources), RFC 7518 3.2 (quoted by secondary sources).
@@ -254,12 +255,35 @@ Written by the mentor at the learner's request; the learner may revisit any of t
 - **Programmer mistakes are plain `Error`, not `AppError`.** A missing `req.currentUser` (authorize used without authenticate) or a bad role list is a bug: `sendError` logs it and the client gets a generic `500`, never the internal message. `AppError` is only for answers meant for the client.
 - **Seed: `scripts/seed-admin.js`, run with `npm run seed:admin`** (`node --env-file-if-exists=.env`, like `start`).
 - **Seed credentials are not in the main config schema.** `SEED_ADMIN_NAME`, `SEED_ADMIN_EMAIL`, `SEED_ADMIN_PHONE`, `SEED_ADMIN_PASSWORD` are read by `getSeedAdminConfig()` in `config/index.js` (so `process.env` is still read only there), on demand and raw. The running server never needs the admin password, so the keys are optional for it and can stay out of the server's env (least privilege).
-- **Seed values use the register field rules.** The script validates them with the field schemas exported from `auth/auth.validation.js` (`nameSchema`, `emailSchema`, `phoneSchema`, `passwordSchema`), so the admin cannot get a weaker password. Error output names the env key and the rule, never the value. Validation runs before connecting to the database.
+- **Seed values use the register field rules.** The script validates them with the field schemas exported from `users/user.validation.js` (moved from `auth/auth.validation.js` in P2-T05) (`nameSchema`, `emailSchema`, `phoneSchema`, `passwordSchema`), so the admin cannot get a weaker password. Error output names the env key and the rule, never the value. Validation runs before connecting to the database.
 - **Idempotency rule: "is there any admin?", not "does this email exist?".** If any admin exists, the script changes nothing and exits `0`. Later admins and staff come from the API (P2-T05). The P2-T05 rule "at least one active admin" is what prevents a lock-out where the only admin is deactivated.
 - **An existing non-admin account is never promoted.** If the email belongs to a customer, the script fails (exit `1`): whoever registered that email owns its password.
 - **Race between two runs:** the `exists` checks only give clear messages; the unique email index is the real guard. `await User.init()` waits for the index build first (on a new database Mongoose builds it in the background, and an insert before it finishes would not be rejected). A duplicate key (`11000`) at insert -> clear message, exit `1`; running again shows the real state.
 - **Exit codes:** `0` = created or already there, `1` = any failure. `process.exitCode` instead of `process.exit()`, so the `finally` block disconnects from MongoDB and logs are flushed.
 - **Accepted:** the script uses the User model directly (no service yet). When P2-T05 adds `user.service.js` for creating staff, the seed can call it.
+
+### Staff management and pagination (P2-T05)
+Agreed with the learner during the task; the mentor wrote the comments and this section at the learner's request. Sources: Zod 4.6 docs (zod.dev/api: Coercion, Objects `.extend()` and spread, Enums, `.refine()` `when`; zod.dev/v4: `.overwrite()`, `.default()` short-circuit), Mongoose 9 docs (`Query.prototype.sort()`, `Model.findByIdAndUpdate()`: `returnDocument`, `runValidators`), Express 5 docs (`router.use()`), all through Context7.
+
+**Pagination convention (every list endpoint)**
+- Query `page` (default `1`, minimum `1`, no maximum) and `limit` (default `20`, minimum `1`, maximum `100`). Shared schema `common/validators/paginationSchema.js`, spread into each list's query schema: `z.object({ ...paginationSchema.shape, ... })`.
+- `limit` above `100` is **capped** to `100` (`.overwrite`, after the checks), not rejected. Not a number, not a whole number, below `1`, or empty (`?page=` is `Number("") = 0`) -> `400`.
+- A page after the last one -> `200` with an empty list (not `404`).
+- Response: `{ status, data: { <items>: [...] }, meta: { page, limit, total, totalPages } }`. The list is wrapped (`{ users }`), like every other payload (`{ user }`), so `data` is always an object. `meta` comes from `common/http/buildPaginationMeta.js` (named arguments) and is built in the controller; the service returns data only (`{ items, total }`). `total = 0` -> `totalPages = 0`.
+- Default sort: newest first with a tie-breaker, `-createdAt -_id`, so the order is stable between pages.
+- Offset pagination (`skip`/`limit`) with `find` and `countDocuments` on the **same filter**, run in parallel (`Promise.all`). Cursor pagination is not used: no "go to page N", and the lists are small for the MVP.
+
+**Staff management endpoints (admin only, `users/user.admin.routes.js`)**
+- `authenticate, authorize(ROLES.ADMIN)` is set once with `router.use()` for the whole admin router.
+- **Create staff** `POST /admin/users`: the admin sets the first password and hands it over outside the system; the staff member logs in with the normal login and changes it later (P2-T06). Role: staff roles only (`STAFF_ROLES`, built from `ROLES`), checked in Zod and again in the service (`400`). An invite email with a set-password link (reusing the P2-T07/T08 reset token) is a possible later improvement. Register is not reused: it always creates a customer and returns a token for the new user.
+- **List users** `GET /admin/users`: filter `role` (any role, customers included: it is a search, not a creation); `email` is a **partial** search text (trimmed, lowercased, 1 to 254 characters), matched with `$regex` after **escaping** every regex special character (prevents regex injection and ReDoS). Accepted: an unanchored regex does not use the email index well; fine for an admin list.
+- **Change role** `PATCH /admin/users/:id/role` (any role) and **change status** `PATCH /admin/users/:id/status` (`isActive`, a real boolean only). Order of checks: self -> `409`; unknown user -> `404` (malformed id -> `400` from `idParamsSchema`); same value as now -> `409` (so no "change" that did not happen reaches the audit log in P2-T10); removing an active admin while no other active admin exists -> `409`. Response `200` with `{ user }` after the update (`returnDocument: 'after'`, `runValidators: true`).
+- Customers may be moved to staff roles and back. To revisit when customers own carts and orders (Phases 4 and 5).
+- A role change or deactivation applies on the target's next request: the auth middleware loads the user every time (deactivated -> `401`). No token change needed.
+
+**"At least one active admin"**
+- Written as an explicit check (`assertAnotherActiveAdminExists` in `user.service.js`). Through the API it cannot fail today: the actor is an active admin and cannot change themselves, so a second active admin always exists. It stays so the invariant does not depend on that coincidence.
+- **Known limitation:** two admins changing each other at the same moment both count two admins and both pass (check-then-act). The count does not prevent it, and neither would a plain transaction (write skew: each one writes a different document). Accepted for the MVP; can be revisited after transactions are studied in Phase 5.
 
 ## Open (the learner decides during `/plan-task`)
 - The exact reset-password flow.
