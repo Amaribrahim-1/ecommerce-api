@@ -1,6 +1,8 @@
 import { z } from 'zod';
 import { EGYPT_PHONE_REGEX } from '../../common/validators/phone.js';
 import { NAME_MAX, NAME_MIN } from './user.constants.js';
+import { ROLES, STAFF_ROLES } from '../../common/constants/roles.js';
+import { paginationSchema } from '../../common/validators/paginationSchema.js';
 
 // The rules for User fields live in the users module, which owns the User
 // entity. auth (register, login) and scripts/seed-admin.js import them from
@@ -62,3 +64,45 @@ export const passwordSchema = requiredString('Password')
   .refine((value) => Buffer.byteLength(value, 'utf8') <= BCRYPT_MAX_BYTES, {
     error: 'Password is too long',
   });
+
+// POST /admin/users. The admin sets the first password and hands it over
+// outside the system; the staff member logs in normally and changes it.
+// Only staff roles: customers come from register. The service checks the
+// role again, because the rule belongs to it, not only to this endpoint.
+export const createStaffUserSchema = z.object({
+  name: nameSchema,
+  email: emailSchema,
+  phone: phoneSchema,
+  password: passwordSchema,
+  role: z.enum(STAFF_ROLES, { error: 'Invalid role' }),
+});
+
+// GET /admin/users. Query values always arrive as strings; the pagination
+// fields are spread in from the shared schema (spread syntax is what the Zod
+// docs recommend over .extend()).
+// - role: any role, customers included. This is a search, not a creation.
+// - email: a partial, case-insensitive search text, not a full address, so
+//   it is not emailSchema. Emails are stored lowercase, so the text is
+//   lowercased here instead of using a case-insensitive regex.
+export const listUsersQuerySchema = z.object({
+  ...paginationSchema.shape,
+  role: z.enum(ROLES, { error: 'Invalid role' }).optional(),
+  email: requiredString('Email')
+    .trim()
+    .toLowerCase()
+    .min(1, { error: 'Email search cannot be empty' })
+    .max(EMAIL_MAX, { error: 'Email is too long' })
+    .optional(),
+});
+
+// PATCH /admin/users/:id/role. Any role: the admin may also move a staff
+// member back to customer, or promote someone to admin.
+export const changeUserRoleSchema = z.object({
+  role: z.enum(ROLES, { error: 'Invalid role' }),
+});
+
+// PATCH /admin/users/:id/status. A real boolean only: "yes", "false" or 1 are
+// rejected, because JSON has a boolean type and coercing would hide mistakes.
+export const changeUserStatusSchema = z.object({
+  isActive: z.boolean({ error: 'isActive must be true or false' }),
+});

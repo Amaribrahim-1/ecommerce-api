@@ -1,0 +1,161 @@
+// Business rules of user management (P2-T05). Knows nothing about HTTP: the
+// controller passes plain values (the actor id comes from req.currentUser,
+// never from the client) and turns the result into a response.
+import { ROLES, STAFF_ROLES } from '../../common/constants/roles.js';
+import { AppError } from '../../common/errors/AppError.js';
+import { hashPassword } from './password.service.js';
+import { User } from './user.model.js';
+
+// Creates a staff account with a password chosen by the admin.
+// Not reused from auth's register on purpose: register means "public sign-up
+// is always a customer" and returns a token for the new user, which the admin
+// must not get. What they share is small: hashPassword and the unique index.
+export const createStaffUser = async (staffData) => {
+  const { name, email, phone, password, role } = staffData;
+
+  // Zod already allows staff roles only. This guard keeps the rule true for
+  // any other caller (a script, a later endpoint). Checked before the slow
+  // bcrypt work. 400: a wrong role in the input is a client mistake.
+  if (!STAFF_ROLES.includes(role)) {
+    throw new AppError('Invalid role', 400);
+  }
+
+  const passwordHash = await hashPassword(password);
+
+  // No "does this email exist?" query first: the unique index is the real
+  // guard against two requests at the same moment, and its duplicate key
+  // error (11000) becomes 409 in the global error handler.
+  return User.create({ name, email, phone, passwordHash, role });
+};
+
+// Puts a backslash before every character that has a meaning in a regex, so
+// the search text is matched literally. Without it, "." would match any
+// character, ".*" would return every user (regex injection), and a pattern
+// such as "(a+)+$" could make the database work for a very long time (ReDoS).
+const escapeRegex = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+// One page of users plus the total that matches the same filter.
+// Returns data only; the controller builds the HTTP "meta" from it.
+export const listUsers = async (query) => {
+  const { role, email, page, limit } = query;
+
+  // Keys are added only when the filter is used, so a missing filter never
+  // becomes { role: undefined }.
+  const filter = {};
+  if (role) {
+    filter.role = role;
+  }
+  if (email) {
+    // Partial match anywhere in the email. An unanchored regex cannot use the
+    // email index well; fine for an admin list, not for a big catalog search.
+    filter.email = { $regex: escapeRegex(email) };
+  }
+
+  // Offset pagination: skip the documents of the earlier pages. A large skip
+  // still walks over the skipped documents, so it gets slower on deep pages.
+  const skip = (page - 1) * limit;
+
+  // The two queries do not depend on each other, so they run in parallel.
+  // Both use the same filter, or total would not match the data.
+  // _id breaks ties between equal createdAt values, so the order is stable
+  // and no user appears on two pages or on none.
+  const [users, total] = await Promise.all([
+    User.find(filter).sort('-createdAt -_id').skip(skip).limit(limit),
+    User.countDocuments(filter),
+  ]);
+
+  return { users, total };
+};
+
+// Both ids are strings (req.currentUser.id and the :id param), so === works.
+// Prevents an admin from locking themselves out by mistake.
+const assertNotSelf = (actorId, targetId) => {
+  if (actorId === targetId) {
+    throw new AppError('You cannot change your own account', 409);
+  }
+};
+
+const findUserOrThrow = async (userId) => {
+  const user = await User.findById(userId);
+  if (!user) {
+    throw new AppError('User not found', 404);
+  }
+  return user;
+};
+
+// The invariant "at least one active admin always exists", written out
+// explicitly. Through the API it cannot fail today: the actor is an active
+// admin and cannot change themselves (assertNotSelf), so a second active admin
+// always exists. It stays so the rule does not depend on that coincidence
+// (another caller, or a change to assertNotSelf).
+// Known limitation: two admins changing each other at the same moment both
+// count 2 and both pass (check-then-act). Not solved by this count, and not by
+// a plain transaction either (write skew). Accepted for the MVP.
+const assertAnotherActiveAdminExists = async () => {
+  const activeAdminCount = await User.countDocuments({
+    role: ROLES.ADMIN,
+    isActive: true,
+  });
+
+  // The count includes the target (an active admin), so 1 means "only them".
+  if (activeAdminCount <= 1) {
+    throw new AppError('At least one active admin must remain', 409);
+  }
+};
+
+// returnDocument 'after' returns the updated user (the default is the one
+// before). runValidators applies the schema validators (enum and so on),
+// which updates skip by default.
+const updateUserById = (userId, update) =>
+  User.findByIdAndUpdate(userId, update, {
+    returnDocument: 'after',
+    runValidators: true,
+  });
+
+// Steps: not self -> exists (404) -> real change (409) -> would it remove an
+// active admin? -> update.
+export const changeUserRole = async (actorId, targetId, role) => {
+  assertNotSelf(actorId, targetId);
+  const targetUser = await findUserOrThrow(targetId);
+
+  // A request that changes nothing is a conflict, not a silent success, so
+  // the audit log (P2-T10) never records a change that did not happen.
+  if (targetUser.role === role) {
+    throw new AppError(`User already has the role ${role}`, 409);
+  }
+
+  // The new role is different (checked above), so if the target is an admin
+  // now, this request takes the admin role away. An inactive admin does not
+  // count as an active admin, so changing them removes nothing.
+  const removesActiveAdmin =
+    targetUser.role === ROLES.ADMIN && targetUser.isActive;
+  if (removesActiveAdmin) {
+    await assertAnotherActiveAdminExists();
+  }
+
+  return updateUserById(targetId, { role });
+};
+
+// Same steps as changeUserRole. A deactivated user's current token stops
+// working on the next request: the auth middleware loads the user every time
+// and answers 401 for an inactive account.
+export const changeUserStatus = async (actorId, targetId, isActive) => {
+  assertNotSelf(actorId, targetId);
+  const targetUser = await findUserOrThrow(targetId);
+
+  if (targetUser.isActive === isActive) {
+    throw new AppError(
+      `User is already ${isActive ? 'active' : 'deactivated'}`,
+      409,
+    );
+  }
+
+  // The status is different (checked above), so deactivating an admin here
+  // means the admin is active now.
+  const removesActiveAdmin = targetUser.role === ROLES.ADMIN && !isActive;
+  if (removesActiveAdmin) {
+    await assertAnotherActiveAdminExists();
+  }
+
+  return updateUserById(targetId, { isActive });
+};
