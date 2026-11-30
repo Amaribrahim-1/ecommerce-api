@@ -197,6 +197,7 @@ src/
     http/                    sendSuccess.js, sendError.js (the API response shape, in one place)
     middlewares/             validation.js
     validators/              objectIdSchema.js, phone.js
+    email/                   sendEmail.js (the only file that talks to Resend, P2-T07)
     constants/               roles.js (later: governorates)
   modules/
     users/                   user.model.js, password.service.js, then user.service.js,
@@ -306,8 +307,29 @@ Chosen by the mentor at the learner's request; the learner may revisit any of th
 - No email notification yet ("your password was changed"); can be added after P2-T07 sets up Resend.
 - **Rate limiting:** this route accepts password guesses (with a stolen token), so it is included in the auth rate limiting of P2-T08.
 
+### Email setup and forgot password (P2-T07)
+Agreed with the learner (the mentor's suggestions, accepted); the mentor wrote part of the code and this section at the learner's request. Sources: Resend docs through Context7 (`/websites/resend`: "Send email" API reference, `emails.send()`, "How do I create an email address or sender"), Node.js `crypto` docs (`randomBytes`, `createHash`) and Mongoose docs (`documents.md`: unsetting a path) through Context7.
+
+**Email (`common/email/sendEmail.js`)**
+- One wrapper, `sendEmail(to, subject, text)`, is the only code that imports Resend. Modules never see Resend, so the provider can change in one file. In `common`, not `modules/`: email is not a business area and several modules will use it (P7-T01 order emails).
+- **Failure = a thrown plain `Error`** with Resend's error as `cause`. Resend's SDK does not throw when it refuses an email; it returns `{ data, error }`. Throwing means no caller can miss a failure. Plain `Error`, not `AppError`: it is our failure, so the client gets a generic `500` and Resend's message only reaches the server log.
+- **Plain text only** for now; HTML can be added inside the wrapper later.
+- **One Resend client per process**, created when the file loads.
+- **Config:** `RESEND_API_KEY` (must start with `re_`) and `EMAIL_FROM` (a plain address, `z.email()`, not the `"Name <address>"` form), in `config.email`.
+- **Development sender: `onboarding@resend.dev`.** No verified domain: Resend then delivers only to the Resend account's own email (or test addresses such as `delivered@resend.dev`); any other recipient is refused. Test users must use one of those addresses. A verified domain is needed before real users.
+
+**Forgot password: `POST /api/v1/auth/forgot-password` (public, `auth` module)**
+- In `auth`, with register, login and the password change: it is credentials work, and `users` must never import `auth` (P2-T06). The two token fields live on the User model.
+- **Reset flow: a link with a long random token** (this closes the open "reset-password flow" question). The email links to `PASSWORD_RESET_URL?token=<plain token>`; P2-T08 receives the token in the request body. A short numeric code was rejected: a million possibilities can be guessed without extra attempt limits.
+- **Token:** 32 random bytes (`crypto.randomBytes`) as hex. Stored only as its **SHA-256 hex hash** in `resetTokenHash`, with `resetTokenExpiresAt` (a point in time), both `select: false`. SHA-256, not bcrypt: the token has nothing to guess, and the same token always gives the same hash, so P2-T08 can find the user by it (bcrypt's random salt could not be searched).
+- **Lifetime from config:** `PASSWORD_RESET_EXPIRES_MINUTES` (1 to 60, default 10), in `config.passwordReset` with `PASSWORD_RESET_URL`. In config so P2-T08 can shorten it to test expiry.
+- **Same response for every valid email:** `200`, "If an account with this email exists, a password reset link has been sent to it." Unknown email -> nothing stored, nothing sent. Invalid email format -> `400` (Zod, same `emailSchema` as register).
+- **Deactivated account = unknown account:** no token, no email (login would refuse it with `403` after the reset anyway).
+- **A new request replaces the earlier token**, so only the latest link works.
+- **Order:** save the token, then send. If sending fails, the token is removed with a **conditional atomic** `updateOne` (only if the stored hash is still this request's, so a newer token from a parallel request is not wiped), and the error is rethrown -> generic `500`.
+- **Known limitation, accepted for the MVP:** a known email waits for Resend and an unknown one does not, and only a known email can get the `500` when Resend fails, so timing or a failure can hint which emails exist. The full fix is sending in the background (a queue), outside the MVP; rate limiting (P2-T08) makes probing slow.
+
 ## Open (the learner decides during `/plan-task`)
-- The exact reset-password flow.
 - Transactions versus compensating steps for order creation.
 
 ## Libraries

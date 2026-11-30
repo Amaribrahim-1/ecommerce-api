@@ -221,3 +221,44 @@ The learner started without knowing what the task was about, so the mentor expla
 - P2-T07 / P2-T08: forgot and reset password live in `auth` next to the password change, and also set `passwordChangedAt` (so a reset signs out every device). Rate limiting must cover `PATCH /auth/password` too.
 - P2-T07: a "your password was changed" email can be added once Resend is set up.
 - P2-T10: self-service profile edits are not audited; staff changes are.
+
+## 2026-12-01 - P2-T07 Email setup and forgot password
+
+The mentor explained the task in two parts first. Part 1: the mentor wrote the config keys at the learner's request; the learner wrote `sendEmail` and fixed it after review (the `from` key, a generic subject, throwing on Resend's error with a `cause`). Part 2: the learner wrote a first version of `forgotPassword`, then asked the mentor to fix the review findings; the mentor finished the service, controller, route, config and comments, and in the final review made the failure cleanup conditional. The learner chose the four suggested decisions. Decisions: `docs/02-decisions.md`, "Email setup and forgot password (P2-T07)".
+
+**What the task is**
+- First half of "forgot / reset password": the user asks for a reset and gets an email with a link. Using the link is P2-T08.
+- Two parts: a small email wrapper (`common/email/sendEmail.js`), then `POST /auth/forgot-password` in `auth`.
+
+**Part 1: the email wrapper, step by step**
+1. Config: `RESEND_API_KEY` and `EMAIL_FROM` validated by Zod in `config/index.js`, grouped as `config.email`. A wrong or missing key stops the server at startup, not at the first email.
+2. One `new Resend(key)` when the file loads (the key never changes).
+3. `sendEmail(to, subject, text)`: the subject is a parameter, so any module can reuse it (a hard-coded "Reset Token" made it a forgot-password helper, not a wrapper).
+4. **Resend returns errors instead of throwing**: `{ data, error }`. Ignoring `error` means the caller believes the email was sent. So `if (error) throw new Error('Sending email failed', { cause: error })`.
+5. Why a plain `Error` and not `AppError`: the failure is ours, not the client's. `sendError` logs non-operational errors and sends a generic `500`; the message is written for the developer reading the log. `cause` (ES2022) keeps Resend's original error attached, so the log shows both.
+- Resend without a verified domain sends only to the account's own email: the first test failed with that message; nothing was wrong in the code.
+
+**Part 2: forgot password, step by step**
+1. Route: public (no `authenticate`), `validation({ body: forgotPasswordSchema })` with the shared `emailSchema`.
+2. `User.findOne({ email, isActive: true })`. Not found -> `return` quietly. A `404` here would answer "does this email have an account?" to anyone (**user enumeration**).
+3. Token: `randomBytes(32).toString('hex')`. Hash: `createHash('sha256').update(token).digest('hex')`. Without `update`, every user got the hash of an empty string.
+4. **Why store the hash:** whoever reads the database (a leaked backup) cannot use a hash; the plain token exists only in the email. **Why SHA-256 and not bcrypt:** bcrypt is slow because passwords are guessable; a 32-byte random token is not. And P2-T08 must find the user by the hash, which needs the same hash every time (bcrypt salts it).
+5. Expiry: `new Date(Date.now() + minutes * 60 * 1000)`. `Date.now()` is in **milliseconds**; `10 * 60 * 60` was 36 seconds. Named `...ExpiresAt` because it is a moment, not a duration.
+6. **Save before sending.** Sending first risks an email whose token is not in the database. `save()` must be awaited, or its error never reaches the error handler.
+7. Link: `new URL(PASSWORD_RESET_URL)` plus `searchParams.set('token', ...)` (encoding handled).
+8. Send in `try/catch`. On failure remove the token, then rethrow. Clearing fields in memory only does nothing; the removal must reach the database. It is a conditional `updateOne` (`{ _id, resetTokenHash }` + `$unset`), so it cannot wipe a newer token saved by a parallel request.
+9. Controller: same `200` and message whatever happened.
+- Mistakes on the way: the function first went into `users/user.service.js` (credentials work belongs to `auth`); `404` for unknown emails; `crypto` used without importing `node:crypto` (the global `crypto` is Web Crypto, which has no `createHash`); `randomUUID(32)` (it takes no length); `createHash(token)` (its argument is the algorithm); fields not in the schema (Mongoose strict mode drops them silently); `.report` instead of `.route`; imports from `users` instead of `auth`; `validation(schema)` instead of `validation({ body: schema })`; `throw new Error(err)` (turns the error into a string and loses its details).
+
+**Verification**
+- Mentor: ESLint and Prettier clean on `src`. The endpoint was not run by the mentor.
+- Learner in Postman: a known email -> the email arrived with the link; a non-account recipient -> Resend refused (a real failure-path test).
+- **Still to confirm by the learner:** unknown email -> exactly the same status and body, nothing stored; invalid email -> `400`; after a success, `resetTokenHash` and `resetTokenExpiresAt` in Compass; after a Resend failure, generic `500` in Postman and both fields gone.
+
+**Concepts learned**
+- User enumeration (responses, and timing); hashing tokens at rest; fast hash vs slow hash and why lookups need a deterministic hash; secure random bytes; milliseconds vs seconds; libraries that return errors instead of throwing; `Error` `cause`; plain `Error` vs `AppError`; order of side effects (save, then send) and compensating a failed step; conditional atomic updates; Mongoose strict mode.
+
+**Impact on other tasks**
+- P2-T08: find the user by `hashResetToken(token)` (reuse it, it is in `auth.service.js`) with `resetTokenExpiresAt > now` and `isActive: true`, selecting the hidden fields; make it single-use atomically (two requests with the same token must not both succeed); clear both fields, set `passwordHash` and `passwordChangedAt`; consider an index on `resetTokenHash`; rate-limit `/auth/forgot-password` too.
+- P2-T06 follow-up (optional): a "your password was changed" email can now use `sendEmail`.
+- P7-T01: order emails reuse `sendEmail`; a verified domain is needed before real customers.
