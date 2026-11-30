@@ -1,4 +1,9 @@
-import { login, register, updateMyPassword } from './auth.service.js';
+import {
+  forgotPassword,
+  login,
+  register,
+  updateMyPassword,
+} from './auth.service.js';
 import { sendSuccess } from '../../common/http/sendSuccess.js';
 
 // HTTP in, HTTP out. Reads the validated body, calls the service, and chooses
@@ -30,4 +35,15 @@ export const updateMyPasswordController = async (req, res) => {
   );
 
   sendSuccess(res, 200, { user, token });
+};
+
+// POST /auth/forgot-password. Always the same 200 and the same message,
+// whether or not the email has an account, so the response tells nothing.
+export const forgotPasswordController = async (req, res) => {
+  await forgotPassword(req.validated.body);
+
+  sendSuccess(res, 200, {
+    message:
+      'If an account with this email exists, a password reset link has been sent to it.',
+  });
 };

@@ -61,3 +61,9 @@ export const updateMyPasswordSchema = z
     error: 'New password must be different from the current password',
     path: ['newPassword'],
   });
+
+// POST /auth/forgot-password. Same email rules as register (trim, lowercase),
+// so the lookup matches the stored value.
+export const forgotPasswordSchema = z.object({
+  email: emailSchema,
+});

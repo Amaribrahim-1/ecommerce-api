@@ -12,6 +12,8 @@ import {
   verifyPassword,
 } from '../users/password.service.js';
 import { User } from '../users/user.model.js';
+import { sendEmail } from '../../common/email/sendEmail.js';
+import crypto from 'node:crypto';
 
 // One constant for both failure paths of login, so the two messages cannot
 // drift apart by accident (a different message would reveal which one failed).
@@ -147,4 +149,70 @@ export const updateMyPassword = async (
   const token = signAccessToken(user.id);
 
   return { user, token };
+};
+
+// SHA-256, not bcrypt: the token is 32 random bytes, so there is nothing to
+// guess and a slow hash adds no safety. A plain hash is also always the same
+// for the same token, so the reset step (P2-T08) can find the user by it;
+// bcrypt adds a random salt and could not be searched.
+const hashResetToken = (token) =>
+  crypto.createHash('sha256').update(token).digest('hex');
+
+// Starts a password reset: stores the hash of a new random token and emails
+// the plain token as a link. Returns nothing, so the caller sends the same
+// response whether or not the email has an account (no user enumeration).
+//
+// Known limitation (accepted for the MVP, see docs/02-decisions.md): a known
+// email waits for Resend and an unknown one does not, so response time can
+// still hint which emails exist. Rate limiting (P2-T08) makes it slow to use.
+export const forgotPassword = async ({ email }) => {
+  // A deactivated account is treated like an unknown one: login would refuse
+  // it after the reset anyway (403), so the email would be useless.
+  const user = await User.findOne({ email, isActive: true });
+  if (!user) {
+    return;
+  }
+
+  // A new request replaces any earlier token, so only the latest link works.
+  const resetToken = crypto.randomBytes(32).toString('hex');
+  const resetTokenHash = hashResetToken(resetToken);
+  const { expiresInMinutes } = config.passwordReset;
+  user.resetTokenHash = resetTokenHash;
+  user.resetTokenExpiresAt = new Date(
+    Date.now() + expiresInMinutes * 60 * 1000,
+  );
+
+  // Saved before sending: if the save failed after the email went out, the
+  // user would hold a link that matches nothing in the database.
+  await user.save();
+
+  // URL handles the encoding and any query string already in the setting.
+  const resetLink = new URL(config.passwordReset.url);
+  resetLink.searchParams.set('token', resetToken);
+
+  const text = [
+    'We received a request to reset your password.',
+    `Open this link within ${expiresInMinutes} minutes to choose a new one:`,
+    resetLink.toString(),
+    '',
+    'If you did not ask for this, ignore this email. Your password stays the same.',
+  ].join('\n');
+
+  try {
+    await sendEmail(user.email, 'Reset your password', text);
+  } catch (error) {
+    // No email went out, so the stored token can never be used: remove it.
+    // Conditional and atomic: only if the stored hash is still this request's.
+    // A second request for the same user may have saved a newer token in the
+    // meantime (and sent its email); a plain save() here would wipe it.
+    await User.updateOne(
+      { _id: user._id, resetTokenHash },
+      { $unset: { resetTokenHash: 1, resetTokenExpiresAt: 1 } },
+    );
+
+    // Not an AppError: this is our failure, not the client's. The error
+    // handler logs it (with Resend's error as its cause) and sends a generic
+    // 500, so no Resend details reach the client.
+    throw error;
+  }
 };

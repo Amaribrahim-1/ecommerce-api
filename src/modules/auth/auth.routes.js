@@ -1,12 +1,14 @@
 import { Router } from 'express';
 import { validation } from '../../common/middlewares/validation.js';
 import {
+  forgotPasswordController,
   loginController,
   registerController,
   updateMyPasswordController,
 } from './auth.controller.js';
 import { authenticate } from './auth.middleware.js';
 import {
+  forgotPasswordSchema,
   loginSchema,
   registerSchema,
   updateMyPasswordSchema,
@@ -31,3 +33,8 @@ authRouter
     validation({ body: updateMyPasswordSchema }),
     updateMyPasswordController,
   );
+
+// Public: the user cannot log in, that is why they are here.
+authRouter
+  .route('/forgot-password')
+  .post(validation({ body: forgotPasswordSchema }), forgotPasswordController);

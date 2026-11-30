@@ -50,6 +50,13 @@ const userSchema = new mongoose.Schema(
     passwordChangedAt: {
       type: Date,
     },
+    // Forgot password (P2-T07). Only the SHA-256 hash of the token is stored:
+    // whoever reads the database (a leaked backup, for example) cannot use it,
+    // because the email holds the plain token. Both are empty when no reset is
+    // pending, and both are hidden from queries like passwordHash.
+    resetTokenHash: { type: String, select: false },
+    // The moment the token stops working (a point in time, not a duration).
+    resetTokenExpiresAt: { type: Date, select: false },
   },
   {
     timestamps: true,

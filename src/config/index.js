@@ -65,6 +65,30 @@ const envSchema = z
         /^[1-9]\d*[smhd]$/,
         'must be a number followed by s, m, h or d (for example 15m or 1d)',
       ),
+
+    // Sender address for outgoing emails. A plain address only (for example
+    // onboarding@resend.dev), not the "Name <address>" form. Resend sends only
+    // from a domain verified in the Resend account; onboarding@resend.dev is
+    // Resend's test sender and can only send to the account owner's own email
+    // (or to test addresses such as delivered@resend.dev).
+    EMAIL_FROM: z.email(),
+    // Resend API key. Resend keys start with "re_". This key can send email as
+    // the account, so it is a secret: never commit it or log it.
+    RESEND_API_KEY: z
+      .string()
+      .startsWith('re_', 'must be a Resend API key (starts with re_)'),
+
+    // Page of the frontend where the user types the new password. The reset
+    // email links to it with the plain token added as ?token=... (P2-T07).
+    PASSWORD_RESET_URL: z.url(),
+    // How long a reset token stays valid. Short on purpose: the link sits in
+    // an inbox, and anyone who reads it can reset the password until it expires.
+    PASSWORD_RESET_EXPIRES_MINUTES: z.coerce
+      .number()
+      .int()
+      .min(1)
+      .max(60)
+      .default(10),
   })
   // Allowing every origin is acceptable on a developer machine only.
   .refine(
@@ -108,6 +132,14 @@ export const config = Object.freeze({
     // Fixed in code, not in env: signing and verifying must use the same
     // algorithm, and verify() must be told to accept only this one.
     algorithm: 'HS256',
+  }),
+  email: Object.freeze({
+    from: env.EMAIL_FROM,
+    resendApiKey: env.RESEND_API_KEY,
+  }),
+  passwordReset: Object.freeze({
+    url: env.PASSWORD_RESET_URL,
+    expiresInMinutes: env.PASSWORD_RESET_EXPIRES_MINUTES,
   }),
 });
 
