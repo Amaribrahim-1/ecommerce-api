@@ -60,6 +60,7 @@ Before you write, recommend, or review code that uses a library, framework, or A
 ## Workflow (skills)
 
 - `/generate-tasks`: write the task files from the docs (after the "Understand" step).
+- `/explain-task`: explain a task in parts before the learner starts it (written to the gitignored `docs/current-task.md`).
 - `/plan-task`: before starting a task, review the learner's own plan.
 - `/hint`: graduated hints when the learner is stuck.
 - `/review-task`: review a finished task.
