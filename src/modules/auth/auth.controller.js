@@ -1,4 +1,4 @@
-import { login, register } from './auth.service.js';
+import { login, register, updateMyPassword } from './auth.service.js';
 import { sendSuccess } from '../../common/http/sendSuccess.js';
 
 // HTTP in, HTTP out. Reads the validated body, calls the service, and chooses
@@ -18,5 +18,16 @@ export const registerController = async (req, res) => {
 // by the global error handler.
 export const loginController = async (req, res) => {
   const { user, token } = await login(req.validated.body);
+  sendSuccess(res, 200, { user, token });
+};
+
+// PATCH /auth/password. The user comes from the verified token. The new token
+// is sent back so this client stays logged in; every older token stops working.
+export const updateMyPasswordController = async (req, res) => {
+  const { user, token } = await updateMyPassword(
+    req.currentUser.id,
+    req.validated.body,
+  );
+
   sendSuccess(res, 200, { user, token });
 };

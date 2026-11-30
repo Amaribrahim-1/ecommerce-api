@@ -37,3 +37,27 @@ export const loginSchema = z.object({
     error: 'Password cannot be empty',
   }),
 });
+
+// PATCH /auth/password. The current password is checked like on login (shape
+// only, no policy), so an older, shorter password can still be changed. The
+// policy applies to the new password only. An empty confirmation needs no
+// rule of its own: it fails the "do not match" check.
+export const updateMyPasswordSchema = z
+  .object({
+    currentPassword: requiredString('Current password').min(1, {
+      error: 'Current password cannot be empty',
+    }),
+    newPassword: passwordSchema,
+    newPasswordConfirmation: requiredString('Password confirmation'),
+  })
+  .refine((data) => data.newPassword === data.newPasswordConfirmation, {
+    error: 'Passwords do not match',
+    path: ['newPasswordConfirmation'],
+  })
+  // The same password again would end every other session for nothing, and
+  // is almost always a mistake. Compared as plain text here, before any
+  // bcrypt work.
+  .refine((data) => data.newPassword !== data.currentPassword, {
+    error: 'New password must be different from the current password',
+    path: ['newPassword'],
+  });

@@ -97,3 +97,54 @@ export const login = async ({ email, password }) => {
 
   return { user, token };
 };
+
+// Changes the password of the logged-in user and returns a new access token.
+// Lives in auth, not users: it needs signAccessToken, and users must never
+// import from auth (see docs/02-decisions.md, "Own profile and password
+// change (P2-T06)").
+//
+// The current password is required although the request has a valid token
+// (re-authentication): a stolen token or an unlocked device must not be
+// enough to take the account over for good and lock the owner out.
+export const updateMyPassword = async (
+  userId,
+  { currentPassword, newPassword },
+) => {
+  const user = await User.findById(userId).select('+passwordHash');
+  // Only if the account was deleted after the auth middleware loaded it.
+  if (!user) {
+    throw new AppError('User not found', 404);
+  }
+
+  const isValidPassword = await verifyPassword(
+    currentPassword,
+    user.passwordHash,
+  );
+  // 400, not 401: the token is valid, and a 401 tells the client to drop its
+  // session (the auth middleware contract). The field name is in the details,
+  // like a validation error, so the client can show it next to the input.
+  if (!isValidPassword) {
+    throw new AppError('Current password is incorrect', 400, [
+      {
+        location: 'body',
+        path: 'currentPassword',
+        message: 'Current password is incorrect',
+      },
+    ]);
+  }
+
+  user.passwordHash = await hashPassword(newPassword);
+  // Every token issued before this moment is rejected by the auth middleware,
+  // so every other device is signed out.
+  user.passwordChangedAt = new Date();
+  // save() on the loaded document sends only the changed paths and returns
+  // the document; its toJSON removes passwordHash from the response.
+  await user.save();
+
+  // Signed after passwordChangedAt is saved, so its iat is never earlier than
+  // the change. A token from the same second still passes: the middleware
+  // compares with <, not <=.
+  const token = signAccessToken(user.id);
+
+  return { user, token };
+};
