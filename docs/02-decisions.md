@@ -285,6 +285,27 @@ Agreed with the learner during the task; the mentor wrote the comments and this 
 - Written as an explicit check (`assertAnotherActiveAdminExists` in `user.service.js`). Through the API it cannot fail today: the actor is an active admin and cannot change themselves, so a second active admin always exists. It stays so the invariant does not depend on that coincidence.
 - **Known limitation:** two admins changing each other at the same moment both count two admins and both pass (check-then-act). The count does not prevent it, and neither would a plain transaction (write skew: each one writes a different document). Accepted for the MVP; can be revisited after transactions are studied in Phase 5.
 
+### Own profile and password change (P2-T06)
+Chosen by the mentor at the learner's request; the learner may revisit any of them. Sources: Zod 4 docs (`api.mdx`: `.refine()` with `path`, `when`, `abort`; `v4/core/schemas.ts` `runChecks`), Mongoose docs (`documents.md` "Updating Using save()", `validation.md`), all through Context7. "Re-authentication for sensitive actions" is from the OWASP Authentication Cheat Sheet, from memory, not re-checked.
+
+**Profile: `PATCH /users/me` (`users` module)**
+- Any authenticated user; the id comes from `req.currentUser`, never from the request. Updatable fields: `name` and `phone` only (allow-list, written twice: the Zod schema and the service).
+- Unknown keys (`role`, `email`, `isActive`, `passwordHash`, ...) are **ignored** (stripped by `z.object`), not rejected, following the P1-T06 rule for every body. A body with only unknown keys becomes `{}`.
+- A body with neither `name` nor `phone` -> `400` from an object-level `.refine` (input mistake, so `400`, not `409`; checked at the edge, before any query).
+- Same value as now -> `200`, no `409`. Unlike the admin role/status changes, a self-service profile edit is not written to the audit log (P2-T10), and a repeated PATCH that changes nothing is harmless (idempotent).
+- One query: `findByIdAndUpdate` (through `updateUserById`, `returnDocument: 'after'`, `runValidators: true`); `null` -> `404` (account deleted after the middleware loaded it).
+
+**Password change: `PATCH /auth/password` (`auth` module)**
+- **Moved from `/users/me/password` (task file) to the auth module.** It must return a new token and `signAccessToken` lives in `auth`; `users` importing `auth` would reverse the dependency direction (and make a cycle, since `auth` imports `users`). Credentials work stays together: register, login, password change, and later forgot/reset (P2-T07, P2-T08). Moving `signAccessToken` to `users` was rejected: signing and verifying tokens would live in two modules.
+- Body: `currentPassword` (shape only, like login: non-empty string, no policy, so an older weaker password can still be changed), `newPassword` (`passwordSchema`), `newPasswordConfirmation` (must match, `path` on the confirmation).
+- **The current password is required** although the token is valid (re-authentication): a stolen token or an unlocked device must not be enough to change the password, which would make the takeover permanent and sign the owner out.
+- **Wrong current password -> `400`** (with `details` on `currentPassword`), not `401`. The token is valid, and a `401` from this API means "drop your session" (auth middleware contract, P2-T03). The task allowed either, documented.
+- **New password equal to the current one -> `400`** (Zod, plain-text comparison, before bcrypt): it would sign out every other device for nothing.
+- **Flow:** load the user with `+passwordHash` -> `verifyPassword` -> `hashPassword` -> set `passwordHash` and `passwordChangedAt = new Date()` -> `user.save()` -> **then** sign the new token -> `200 { user, token }`. Signing after the save keeps the new token's `iat` not earlier than the change; the middleware compares with `<`, so a token from the same second passes. Every older token -> `401` "The password was changed recently".
+- `save()` on the loaded document instead of `updateOne`: `updateOne` returns a write result, not the document. `save()` sends only the changed paths. Accepted: `save()` validates the whole document, so a user whose stored data breaks a newer schema rule would get an error here.
+- No email notification yet ("your password was changed"); can be added after P2-T07 sets up Resend.
+- **Rate limiting:** this route accepts password guesses (with a stolen token), so it is included in the auth rate limiting of P2-T08.
+
 ## Open (the learner decides during `/plan-task`)
 - The exact reset-password flow.
 - Transactions versus compensating steps for order creation.
