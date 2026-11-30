@@ -3,3 +3,5 @@ docs/source
 !.env.example
 node_modules
 docs/current-task.md
+.claude/settings.json
+.claude/settings.local.json
