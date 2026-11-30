@@ -179,3 +179,45 @@ The learner built the task in four parts with many review rounds. At the learner
 - Phases 3 to 6: every list spreads `paginationSchema.shape` into its query schema, returns `{ items, total }` from the service, and sends `{ <items> }` plus `buildPaginationMeta` from the controller. Admin routes go in `<entity>.admin.routes.js` with `router.use(authenticate, authorize(...))`.
 - P3-T07: product search must not copy the unanchored regex blindly (index use at catalog size).
 - Phase 5: revisit the "last admin" race once transactions are studied.
+
+## 2026-11-30 - P2-T06 Own profile and password change
+
+The learner started without knowing what the task was about, so the mentor explained it first, then reviewed two parts. The learner wrote both endpoints; at the learner's request the mentor fixed the review findings (profile schema and service, password schema), chose the open decisions, and wrote the comments, the decisions and this entry. This entry explains the task step by step so it can be redone alone. Decisions: `docs/02-decisions.md`, "Own profile and password change (P2-T06)".
+
+**What the task is**
+- Self-service: a logged-in user changes their **own** account (P2-T05 was the admin changing **other** accounts). Two endpoints: profile (`name`, `phone`) and password.
+- "Me" means the user comes from the verified token (`req.currentUser`), never from an id in the URL or the body. That alone is the ownership check: there is no way to point at someone else.
+
+**Where the code goes (and why)**
+- A file is not "too big" because of its line count. The question is **cohesion**: does everything in it serve one responsibility? `user.service.js` (about 80 lines of code) is all "User business rules", and its helpers (`findUserOrThrow`, `updateUserById`) are shared by several functions. Split when the groups stop sharing helpers or the file gets hard to navigate, not before.
+- Routes are split by audience (`user.routes.js`, `user.admin.routes.js`) because the admin router has its own middleware (`authorize`). Services have no middleware, so that reason does not apply to them.
+- The profile update goes to `users`. The password change goes to **`auth`**: it must return a new token, `signAccessToken` is in `auth`, and `users` must never import `auth` (dependency direction, and a cycle since `auth` already imports `users`). So the URL became `PATCH /auth/password` instead of `/users/me/password`.
+
+**Part 1: `PATCH /users/me`, step by step**
+1. Route: `authenticate` -> `validation({ body: updateMyProfileSchema })` -> controller. `authenticate` first, so a request with no token is `401` before anything else.
+2. Schema: reuse `nameSchema` and `phoneSchema` with `.optional()` (one set of rules for register and profile). `z.object` strips unknown keys, so `role: "admin"` never reaches the handler (**allow-listing**: name what is allowed instead of trying to list what is forbidden).
+3. "At least one field": an object-level `.refine((data) => data.name !== undefined || data.phone !== undefined, ...)`. How to read a refine: the function describes the **valid** state; `true` = fine, `false` = an issue with the given message. It sees the data **after** parsing (trimmed, unknown keys removed), so `{ role: "admin" }` is `{}` for it. By default it does **not run** when a field already failed (Zod 4 `runChecks`; the `when` option changes that).
+4. Service `updateMyProfile(userId, { name, phone })`: build the update only from fields that were sent (`!== undefined`, which says "was it sent?" more exactly than truthiness), then **one** query: `updateUserById` (`findByIdAndUpdate`, `returnDocument: 'after'`, `runValidators: true`). `null` means no document -> `404`.
+5. Controller: pass `req.validated.body` as an object (named fields instead of positional arguments that are easy to swap).
+- Mistakes on the way: `console.log` left in; empty body answered `409` in the service after a database query (it is an input mistake: `400`, at the edge, before any query); a `find` then an `update` (two round trips; the update result already tells you if the user exists); options of the update written again instead of reusing `updateUserById`; an early `return;` that would send `200` with `user: undefined`.
+
+**Part 2: `PATCH /auth/password`, step by step**
+1. Why the current password when there is already a token: the token proves an earlier login, not that the account owner is at the keyboard now (stolen token, unlocked laptop). Without it, whoever has the token could set a new password: the takeover becomes permanent and the owner's own sessions die. This is **re-authentication** before a sensitive action.
+2. Schema: `currentPassword` like login (non-empty string, no policy), `newPassword` with `passwordSchema`, `newPasswordConfirmation` must match (`.refine` with `path`), and the new password must differ from the current one (second `.refine`).
+3. Service: `findById(userId).select('+passwordHash')` (the hash has `select: false`) -> `verifyPassword` -> wrong -> `400` -> `hashPassword(newPassword)` -> set `passwordHash` and `passwordChangedAt` -> `user.save()` -> sign the new token -> return `{ user, token }`.
+4. **Token invalidation without a server-side session.** A JWT cannot be deleted from the client, and the server stores no sessions. The cut-off line is `passwordChangedAt`: the auth middleware rejects any token whose `iat` is earlier (P2-T03). Changing the password signs out every device; the new token keeps this one logged in.
+5. **Order matters:** save `passwordChangedAt` first, then sign. The other way round, the new token's `iat` could be earlier than the change and be rejected. Units: `iat` is seconds, `getTime()` is milliseconds; the middleware floors to seconds and uses `<`, so a token from the same second passes.
+6. Why `400` and not `401` for a wrong current password: the token is valid. A `401` from this API means "your session is over, drop the token", so a client would log the user out for a typo.
+- Mistakes on the way: `passwordChangedAt` not updated (old tokens kept working, the main acceptance criterion failed); `updateOne` returns a write result (`acknowledged`, `modifiedCount`), not the document, and has no `returnDocument` option; `console.log` of the new hash (a **secret in the logs**); a `null` user crashing as `500`; the URL `/updateMyPassword` (a verb and camelCase, not REST); `.min(1)` without a message and on fields that already had a stricter rule.
+
+**Verification**
+- Mentor: ESLint and Prettier clean on `src`; schema checks with `safeParse` (profile: `{}`, only `role`, `role` + `phone` stripped, bad phone, name trimmed; password: missing fields, empty current password, same password, confirmation mismatch, valid body). The endpoints were **not** run by the mentor.
+- **Still to confirm by the learner in Postman:** update phone -> `200` and DB updated; `role: "admin"` -> role unchanged; wrong current password -> `400`; after a change, the old token on `GET /users/me` -> `401` and the new token -> `200`; no token on both endpoints -> `401`.
+
+**Concepts learned**
+- Cohesion vs file size; dependency direction between modules; allow-listing updatable fields; Zod object `.refine` (how to read it, when it runs, `path`); `400` vs `401` vs `409`; one query instead of find-then-update; `save()` vs `updateOne` (document vs write result); re-authentication; token invalidation without server sessions (`passwordChangedAt` vs `iat`, order of save and sign, seconds vs milliseconds); secrets never in logs.
+
+**Impact on other tasks**
+- P2-T07 / P2-T08: forgot and reset password live in `auth` next to the password change, and also set `passwordChangedAt` (so a reset signs out every device). Rate limiting must cover `PATCH /auth/password` too.
+- P2-T07: a "your password was changed" email can be added once Resend is set up.
+- P2-T10: self-service profile edits are not audited; staff changes are.
