@@ -159,3 +159,22 @@ export const changeUserStatus = async (actorId, targetId, isActive) => {
 
   return updateUserById(targetId, { isActive });
 };
+
+// The user updates their own profile; userId comes from the verified token.
+// Only name and phone are copied into the update (allow-list), whatever else
+// the caller passes. Zod already guarantees that at least one is present.
+export const updateMyProfile = async (userId, { name, phone }) => {
+  const update = {};
+  if (name !== undefined) update.name = name;
+  if (phone !== undefined) update.phone = phone;
+
+  // One query instead of "find, then update": findByIdAndUpdate returns null
+  // when no document matched (for example, the account was deleted after the
+  // auth middleware loaded it).
+  const updatedUser = await updateUserById(userId, update);
+  if (!updatedUser) {
+    throw new AppError('User not found', 404);
+  }
+
+  return updatedUser;
+};

@@ -4,6 +4,7 @@ import {
   changeUserStatus,
   createStaffUser,
   listUsers,
+  updateMyProfile,
 } from './user.service.js';
 import { buildPaginationMeta } from '../../common/http/buildPaginationMeta.js';
 
@@ -51,5 +52,16 @@ export const changeUserStatusController = async (req, res) => {
   const { isActive } = req.validated.body;
 
   const updatedUser = await changeUserStatus(actorId, targetId, isActive);
+  sendSuccess(res, 200, { user: updatedUser });
+};
+
+// PATCH /users/me. The id comes from the verified token, never from the
+// request, so a user can only change their own profile.
+export const updateMyProfileController = async (req, res) => {
+  const updatedUser = await updateMyProfile(
+    req.currentUser.id,
+    req.validated.body,
+  );
+
   sendSuccess(res, 200, { user: updatedUser });
 };

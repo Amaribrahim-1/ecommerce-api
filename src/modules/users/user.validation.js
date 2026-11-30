@@ -106,3 +106,15 @@ export const changeUserRoleSchema = z.object({
 export const changeUserStatusSchema = z.object({
   isActive: z.boolean({ error: 'isActive must be true or false' }),
 });
+
+// PATCH /users/me. Both fields are optional, but an update with neither is a
+// client mistake, so it is rejected here (400) before any database work.
+// Unknown keys (role, email, isActive, ...) are stripped by z.object.
+export const updateMyProfileSchema = z
+  .object({
+    name: nameSchema.optional(),
+    phone: phoneSchema.optional(),
+  })
+  .refine((data) => data.name !== undefined || data.phone !== undefined, {
+    error: 'Provide at least one field to update: name or phone',
+  });
