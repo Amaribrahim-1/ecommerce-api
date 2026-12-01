@@ -262,3 +262,65 @@ The mentor explained the task in two parts first. Part 1: the mentor wrote the c
 - P2-T08: find the user by `hashResetToken(token)` (reuse it, it is in `auth.service.js`) with `resetTokenExpiresAt > now` and `isActive: true`, selecting the hidden fields; make it single-use atomically (two requests with the same token must not both succeed); clear both fields, set `passwordHash` and `passwordChangedAt`; consider an index on `resetTokenHash`; rate-limit `/auth/forgot-password` too.
 - P2-T06 follow-up (optional): a "your password was changed" email can now use `sendEmail`.
 - P7-T01: order emails reuse `sendEmail`; a verified domain is needed before real customers.
+
+## 2026-12-01 - P2-T08 Reset password and auth rate limiting
+
+The mentor explained the task in two parts first. Part 1 (reset password): the learner wrote the schema, service, controller and route, and fixed most review findings; at the learner's request the mentor made the last fixes (token shape check, message constant, sparse index, comments). Part 2 (rate limiting): new to the learner, so the mentor wrote it at the learner's request and explained it afterwards. The learner chose the suggested decisions (single use with one conditional update, check before bcrypt, `400`, message-only response; one limiter per route, count every request, `429` through the error handler). Decisions: `docs/02-decisions.md`, "Reset password and auth rate limiting (P2-T08)".
+
+**What the task is**
+- Second half of "forgot / reset password": the user opens the emailed link, types a new password, and the token from the link proves they own the email.
+- Plus a guard on every auth route: a limited number of requests per IP in a time window, then `429`.
+
+**Part 1: reset password, step by step**
+1. Route: `POST /auth/reset-password`, public. `POST` and not `PATCH` because the URL names no resource; the user is found through the token. It is an action, like login.
+2. Zod: `resetToken` must be 64 lowercase hex characters (the exact shape `forgotPassword` makes), `newPassword` with `passwordSchema`, confirmation must match.
+3. Service: hash the incoming token with the same `hashResetToken` (SHA-256 gives the same hash for the same token, so the stored hash can be searched).
+4. Build **one filter object**: hash, `isActive: true`, `resetTokenExpiresAt >= now`. Both queries use it, so they cannot disagree (the first version had `$lte` in one and `$gte` in the other).
+5. `findOne(filter)` first: a wrong token is refused before bcrypt, which costs hundreds of milliseconds of CPU. This only saves work.
+6. `hashPassword(newPassword)`.
+7. `findOneAndUpdate(filter, { $set: { passwordHash, passwordChangedAt }, $unset: { resetTokenHash: 1, resetTokenExpiresAt: 1 } })`. The condition and the change are **one atomic write** on one document. This is the real guard.
+8. If it returns `null` -> the same `400`. Why this check matters: two requests with the same token can both pass step 5, both run bcrypt, then the first update removes the token and the second matches nothing. Without the check the second would answer `200` although its password was never saved.
+9. Controller: `200` with a message. No token: the user logs in again. `passwordChangedAt` makes every older JWT `401` through the P2-T03 middleware.
+
+**Update operators (what `$set` and `$unset` are)**
+- An update is written with operators. `$set: { field: value }` writes a value; `$unset: { field: 1 }` removes the field from the document (the `1` is ignored, any value works). Both can sit side by side in one update object.
+- A plain object without operators is wrapped in `$set` by Mongoose.
+- **`undefined` does not clear anything in an update:** Mongoose 6+ removes `undefined` keys before sending, so the field stays. (With `doc.field = undefined` + `save()` it is different: `save()` turns it into `$unset`.)
+- `findOneAndUpdate(filter, update, options)`: the third argument is **options** (`returnDocument`, `runValidators`), not part of the update. By default it returns the document **before** the change, or `null` when nothing matched.
+
+**Indexes (why `resetTokenHash` got one)**
+- Without an index, finding a user by a field means reading every user (collection scan), on every attempt, even with a wrong token.
+- An index is a sorted side table, like the index at the back of a book.
+- **Sparse:** only documents that have the field are in it. Most users have no pending reset, so the index stays tiny. A field set to `null` still counts as present, which is why the token is cleared with `$unset`, not `null`.
+- MongoDB recommends partial indexes over sparse in general (more control). A partial index is only used by queries that include its filter expression; sparse does exactly what is needed here.
+- Mongoose builds it at startup (`autoIndex`); it shows in Atlas under the collection's Indexes.
+
+**Part 2: rate limiting, step by step**
+1. `npm install express-rate-limit` (8.7.5).
+2. Config: `AUTH_RATE_LIMIT_WINDOW_MINUTES` (default 15) and `AUTH_RATE_LIMIT_MAX` (default 10), validated with bounds in `config/index.js`, exposed as `config.rateLimit.auth = { windowMs, limit }`. The library takes milliseconds, so the conversion happens once, in config. The bounds only reject a broken value (for example a typo that makes the limit useless).
+3. `createRateLimiter({ windowMs, limit })` in `common/middlewares/rateLimit.js` returns `rateLimit({ windowMs, limit, standardHeaders: 'draft-8', legacyHeaders: false, handler })`. The only file that imports the library.
+4. What a limiter does on each request: take `req.ip`, add one to that IP's counter for the current window; under the limit -> `next()`; over the limit -> call `handler` instead, and the request never reaches validation, the database or bcrypt. When the window ends, the counter starts again.
+5. `handler` runs **only for a blocked request**, never for normal errors. Ours does `next(new AppError(..., 429))`, so the global error handler sends the usual `{ status: "fail", message }` (the default handler would send plain text).
+6. Headers: `RateLimit-Policy` (the rule), `RateLimit` (requests left and seconds until reset), and `Retry-After` on a `429`, from the IETF draft standard. `legacyHeaders: false` turns off the older `X-RateLimit-*` convention.
+7. Routes: `limitAuthRoute()` is the first middleware on all five auth routes (before `authenticate` on `/password`), so bad requests are counted too.
+8. **Why `limitAuthRoute()` with parentheses on every route, and not `authRouter.use(...)` once:** each call creates a new limiter with its own counter, once, at startup. One `use` would mean one shared counter (password guessing on login would block forgot-password) and would also run on unknown `/auth/*` paths. Creating a limiter inside a request is an error the library reports.
+9. **`req.ip` depends on `trust proxy`** (`TRUST_PROXY_HOPS`, P1-T07). `0` is right on a local machine. Behind a proxy with `0`, every user has the proxy's IP and shares one counter; with a value that is too high, a client can fake its IP with `X-Forwarded-For` and dodge the limit.
+
+**Mistakes on the way**
+- Missing `await` twice (`findOneAndUpdate`, then `findOne`): a Mongoose Query is an object, always truthy, so `if (!user)` never fired.
+- The expiry condition reversed (`$lte` finds expired tokens).
+- `undefined` to clear fields in `findOneAndUpdate` (silently ignored), then `$unset` in the third argument (options), then `$unset` nested inside `$unset`.
+- A leftover `user.save()` after `findOneAndUpdate`, and not checking the update result (the race in step 8).
+- An accidental undo brought back an older `forgotPassword` failure cleanup (plain `save()`), which could wipe a newer token from a parallel request. Found with `git diff` and reverted.
+
+**Verification**
+- Mentor: ESLint and Prettier clean on `src`; the library's `rateLimit` export checked. The mentor did not run the endpoints.
+- Learner in Postman: valid token -> `200`, login with the new password works, old JWT -> `401`; same token again -> `400`; expired token -> rejected; login over the limit with the Runner -> `429` in the API error shape.
+
+**Concepts learned**
+- Single-use tokens; atomic conditional updates and race conditions (two requests between a check and a write); "cheap check first, atomic write as the guard"; Mongoose Query vs result (`await`); update operators (`$set`, `$unset`) and Mongoose stripping `undefined`; `findOneAndUpdate` arguments and return value; indexes, collection scans, sparse vs partial; `POST` for actions vs `PATCH` for resources; rate limiting by IP, windows and counters, per-route vs shared limiters, `429` and `Retry-After`, in-memory store limits; `trust proxy` and `req.ip`.
+
+**Impact on other tasks**
+- Any later public endpoint that can be abused can reuse `createRateLimiter` with its own config.
+- Deployment (P7-T06 README): set `TRUST_PROXY_HOPS` to the real proxy count, and note the in-memory store limitation.
+- P5 (orders and stock): the same atomic conditional update pattern (`stock >= n`, expected status in the filter, check the result).

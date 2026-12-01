@@ -42,7 +42,7 @@ These apply to every task, so the task files do not repeat them.
 | [x] | P2-T05 | Staff management and the pagination convention | P2-T04 |
 | [x] | P2-T06 | Own profile and password change | P2-T03 |
 | [x] | P2-T07 | Email setup and forgot password | P2-T03 |
-| [ ] | P2-T08 | Reset password and auth rate limiting | P2-T07 |
+| [x] | P2-T08 | Reset password and auth rate limiting | P2-T07 |
 | [ ] | P2-T09 | Delivery addresses | P2-T03 |
 | [ ] | P2-T10 | Audit log module | P2-T05 |
 
