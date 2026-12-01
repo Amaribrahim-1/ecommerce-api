@@ -2,6 +2,7 @@ import {
   forgotPassword,
   login,
   register,
+  resetPassword,
   updateMyPassword,
 } from './auth.service.js';
 import { sendSuccess } from '../../common/http/sendSuccess.js';
@@ -45,5 +46,15 @@ export const forgotPasswordController = async (req, res) => {
   sendSuccess(res, 200, {
     message:
       'If an account with this email exists, a password reset link has been sent to it.',
+  });
+};
+
+// POST /auth/reset-password. No token in the response: the user logs in again
+// with the new password. Every token issued before the reset stops working.
+export const resetPasswordController = async (req, res) => {
+  await resetPassword(req.validated.body);
+
+  sendSuccess(res, 200, {
+    message: 'Your password has been reset. Please log in again.',
   });
 };

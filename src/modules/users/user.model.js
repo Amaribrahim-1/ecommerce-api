@@ -54,7 +54,13 @@ const userSchema = new mongoose.Schema(
     // whoever reads the database (a leaked backup, for example) cannot use it,
     // because the email holds the plain token. Both are empty when no reset is
     // pending, and both are hidden from queries like passwordHash.
-    resetTokenHash: { type: String, select: false },
+    // Indexed because the reset step (P2-T08) finds the user by this hash;
+    // without an index every attempt, even with a wrong token, would scan the
+    // whole collection. Sparse: only users with a pending reset have the
+    // field, so only they are in the index (it stays tiny). That is also why
+    // the field is cleared with $unset, never set to null: a sparse index
+    // still holds documents where the field is null.
+    resetTokenHash: { type: String, select: false, index: true, sparse: true },
     // The moment the token stops working (a point in time, not a duration).
     resetTokenExpiresAt: { type: Date, select: false },
   },
@@ -68,6 +74,11 @@ const userSchema = new mongoose.Schema(
       transform: (doc, ret) => {
         delete ret.passwordHash;
         delete ret.__v;
+        // Only present on a document that just set them (forgotPassword);
+        // queries never load them (select: false). Removed anyway, so a reset
+        // token hash can never reach a response by accident.
+        delete ret.resetTokenHash;
+        delete ret.resetTokenExpiresAt;
         return ret;
       },
     },

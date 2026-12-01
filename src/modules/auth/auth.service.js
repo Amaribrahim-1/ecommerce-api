@@ -19,6 +19,9 @@ import crypto from 'node:crypto';
 // drift apart by accident (a different message would reveal which one failed).
 const INVALID_CREDENTIALS_MESSAGE = 'Invalid email or password';
 
+// Same idea for the reset token: one message for every way it can fail.
+const INVALID_RESET_TOKEN_MESSAGE = 'Invalid or expired reset token';
+
 // Signs an access token for a user. The payload holds only the user id, in the
 // standard "sub" (subject) claim. "iat" (issued at) is added by jsonwebtoken
 // and "exp" comes from expiresIn.
@@ -214,5 +217,52 @@ export const forgotPassword = async ({ email }) => {
     // handler logs it (with Resend's error as its cause) and sends a generic
     // 500, so no Resend details reach the client.
     throw error;
+  }
+};
+
+// Finishes a password reset: sets the new password if the token is valid,
+// then removes the token so it works only once. Returns nothing: the user logs
+// in again with the new password (no token is signed here).
+//
+// Wrong, expired and already used tokens get the same 400 and message, so the
+// response does not tell which one it was. 400, not 401: there is no session
+// to drop, the token is just part of the input (see docs/02-decisions.md).
+export const resetPassword = async ({ resetToken, newPassword }) => {
+  const resetTokenHash = hashResetToken(resetToken);
+  // One filter for both queries below, so they can never disagree. A
+  // deactivated account is treated like an unknown one, as in forgotPassword.
+  const filter = {
+    resetTokenHash,
+    isActive: true,
+    resetTokenExpiresAt: { $gte: Date.now() },
+  };
+
+  // A cheap check first, so a wrong token is refused without the slow bcrypt
+  // work below. It only saves work; the conditional update is the real guard.
+  const user = await User.findOne(filter);
+
+  if (!user) {
+    throw new AppError(INVALID_RESET_TOKEN_MESSAGE, 400);
+  }
+
+  const newPasswordHash = await hashPassword(newPassword);
+
+  // Single use: the filter and the change run as one atomic write on one
+  // document. If two requests with the same token both passed the findOne
+  // above, only the first one still matches here; the token is gone for the
+  // second, so it gets null and the same error (not a false 200).
+  const updatedUser = await User.findOneAndUpdate(filter, {
+    $set: {
+      passwordHash: newPasswordHash,
+      passwordChangedAt: new Date(),
+    },
+    $unset: {
+      resetTokenHash: 1,
+      resetTokenExpiresAt: 1,
+    },
+  });
+
+  if (!updatedUser) {
+    throw new AppError(INVALID_RESET_TOKEN_MESSAGE, 400);
   }
 };

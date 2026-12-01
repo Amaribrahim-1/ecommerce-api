@@ -67,3 +67,21 @@ export const updateMyPasswordSchema = z
 export const forgotPasswordSchema = z.object({
   email: emailSchema,
 });
+
+// POST /auth/reset-password. The token is checked for its exact shape (32
+// random bytes as lowercase hex = 64 characters, see forgotPassword), so a
+// malformed value gets a 400 here without any database work. A well-formed
+// but wrong token is refused by the service with its own generic message.
+// The new password follows the same policy as register and password change.
+export const resetPasswordSchema = z
+  .object({
+    resetToken: requiredString('Reset token').regex(/^[0-9a-f]{64}$/, {
+      error: 'Reset token is malformed',
+    }),
+    newPassword: passwordSchema,
+    newPasswordConfirmation: requiredString('Password confirmation'),
+  })
+  .refine((data) => data.newPassword === data.newPasswordConfirmation, {
+    error: 'Passwords do not match',
+    path: ['newPasswordConfirmation'],
+  });
