@@ -89,6 +89,20 @@ const envSchema = z
       .min(1)
       .max(60)
       .default(10),
+
+    // Rate limiting of the auth routes (P2-T08), per client IP. Each auth
+    // route counts on its own: at most AUTH_RATE_LIMIT_MAX requests per route
+    // in a window of AUTH_RATE_LIMIT_WINDOW_MINUTES. Lower the max to test it.
+    // The bounds only catch a broken setting: a window over an hour would lock
+    // a real user out for too long, and more than 100 tries per window would
+    // leave almost no protection.
+    AUTH_RATE_LIMIT_WINDOW_MINUTES: z.coerce
+      .number()
+      .int()
+      .min(1)
+      .max(60)
+      .default(15),
+    AUTH_RATE_LIMIT_MAX: z.coerce.number().int().min(1).max(100).default(10),
   })
   // Allowing every origin is acceptable on a developer machine only.
   .refine(
@@ -140,6 +154,13 @@ export const config = Object.freeze({
   passwordReset: Object.freeze({
     url: env.PASSWORD_RESET_URL,
     expiresInMinutes: env.PASSWORD_RESET_EXPIRES_MINUTES,
+  }),
+  rateLimit: Object.freeze({
+    auth: Object.freeze({
+      // express-rate-limit takes the window in milliseconds.
+      windowMs: env.AUTH_RATE_LIMIT_WINDOW_MINUTES * 60 * 1000,
+      limit: env.AUTH_RATE_LIMIT_MAX,
+    }),
   }),
 });
 
