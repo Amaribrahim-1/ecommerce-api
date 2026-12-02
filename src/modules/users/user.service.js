@@ -59,8 +59,14 @@ export const listUsers = async (query) => {
   // Both use the same filter, or total would not match the data.
   // _id breaks ties between equal createdAt values, so the order is stable
   // and no user appears on two pages or on none.
+  // Addresses (P2-T09) are left out: staff management does not need them,
+  // so the list stays small and shares less personal data.
   const [users, total] = await Promise.all([
-    User.find(filter).sort('-createdAt -_id').skip(skip).limit(limit),
+    User.find(filter)
+      .select('-addresses')
+      .sort('-createdAt -_id')
+      .skip(skip)
+      .limit(limit),
     User.countDocuments(filter),
   ]);
 
