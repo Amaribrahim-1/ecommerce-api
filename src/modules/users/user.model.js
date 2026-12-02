@@ -1,7 +1,89 @@
 import mongoose from 'mongoose';
 import { ROLES } from '../../common/constants/roles.js';
 import { EGYPT_PHONE_REGEX } from '../../common/validators/phone.js';
-import { NAME_MAX, NAME_MIN } from './user.constants.js';
+import { GOVERNORATES } from '../../common/constants/governorates.js';
+import {
+  ADDRESSES_MAX,
+  ADDRESS_APARTMENT_MAX,
+  ADDRESS_BUILDING_MAX,
+  ADDRESS_CITY_MAX,
+  ADDRESS_LABEL_MAX,
+  ADDRESS_NOTES_MAX,
+  ADDRESS_STREET_MAX,
+  NAME_MAX,
+  NAME_MIN,
+} from './user.constants.js';
+
+// One delivery address (P2-T09). Not a model of its own: it lives inside the
+// User document (embedded, decided in P1-T08), so there is no addresses
+// collection. Mongoose gives every address its own _id, which is the
+// :addressId in the URL. A change to an address is saved with user.save().
+const addressSchema = new mongoose.Schema({
+  // The user's own name for the address, to tell them apart in a list.
+  label: {
+    type: String,
+    required: true,
+    trim: true,
+    maxlength: ADDRESS_LABEL_MAX,
+  },
+  // Who receives the parcel; may be someone other than the account owner.
+  recipientName: {
+    type: String,
+    required: true,
+    trim: true,
+    minlength: NAME_MIN,
+    maxlength: NAME_MAX,
+  },
+  // The number the courier calls; same rule as the user's own phone.
+  phone: {
+    type: String,
+    required: true,
+    trim: true,
+    match: [EGYPT_PHONE_REGEX, 'Please fill a valid Egyptian phone number'],
+  },
+  // A code from the shared list. Shipping zones (P4-T01) find the fee by this
+  // exact string, so a value outside the list is refused here as well.
+  governorate: {
+    type: String,
+    required: true,
+    enum: GOVERNORATES,
+  },
+  city: {
+    type: String,
+    required: true,
+    trim: true,
+    maxlength: ADDRESS_CITY_MAX,
+  },
+  street: {
+    type: String,
+    required: true,
+    trim: true,
+    maxlength: ADDRESS_STREET_MAX,
+  },
+  building: {
+    type: String,
+    required: true,
+    trim: true,
+    maxlength: ADDRESS_BUILDING_MAX,
+  },
+  // Optional: floor and apartment, free text (a villa has neither).
+  apartment: {
+    type: String,
+    trim: true,
+    maxlength: ADDRESS_APARTMENT_MAX,
+  },
+  // Optional: directions for the courier.
+  notes: {
+    type: String,
+    trim: true,
+    maxlength: ADDRESS_NOTES_MAX,
+  },
+  // The service keeps exactly one default while the user has addresses.
+  isDefault: {
+    type: Boolean,
+    default: false,
+  },
+});
 
 const userSchema = new mongoose.Schema(
   {
@@ -63,6 +145,25 @@ const userSchema = new mongoose.Schema(
     resetTokenHash: { type: String, select: false, index: true, sparse: true },
     // The moment the token stops working (a point in time, not a duration).
     resetTokenExpiresAt: { type: Date, select: false },
+    // Delivery addresses (P2-T09). The service checks both rules first and
+    // answers with a clear error; these validators are the last line of
+    // defence for writes that skip the service (scripts, seeds).
+    // A unique index cannot guard "one default": it only compares different
+    // documents, never the items inside one document's array.
+    addresses: {
+      type: [addressSchema],
+      validate: [
+        {
+          validator: (addresses) => addresses.length <= ADDRESSES_MAX,
+          message: `A user can have at most ${ADDRESSES_MAX} addresses`,
+        },
+        {
+          validator: (addresses) =>
+            addresses.filter((address) => address.isDefault).length <= 1,
+          message: 'Only one address can be the default',
+        },
+      ],
+    },
   },
   {
     timestamps: true,
