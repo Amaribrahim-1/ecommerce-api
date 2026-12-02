@@ -324,3 +324,73 @@ The mentor explained the task in two parts first. Part 1 (reset password): the l
 - Any later public endpoint that can be abused can reuse `createRateLimiter` with its own config.
 - Deployment (P7-T06 README): set `TRUST_PROXY_HOPS` to the real proxy count, and note the in-memory store limitation.
 - P5 (orders and stock): the same atomic conditional update pattern (`stock >= n`, expected status in the filter, check the result).
+
+## 2026-12-02 - P2-T09 Delivery addresses
+
+Addresses were new to the learner, as a domain (what a courier needs) and as code (embedded subdocuments). The mentor explained the task in three parts first. At the learner's request the mentor wrote the governorate constant, the address constants and sub-schema (then explained every field), and finished the create schema. The learner wrote part 2 (list and add: routes, controllers, service) and fixed it after two reviews, then wrote a first version of part 3; the mentor finished part 3 (update and delete) and explained it, and in the final review added the `VersionError` mapping and hid addresses from the admin user list. The learner chose every suggested decision. Decisions: `docs/02-decisions.md`, "Delivery addresses (P2-T09)".
+
+**What the task is, and why several addresses**
+- A customer saves where orders go (home, work, a relative), and one of them is the **default**, picked automatically at checkout.
+- Several saved addresses are required by the scope (EC-05, MVP: "multiple delivery addresses"), and later tasks rely on them: the quote (P4) and the order (P5) receive an **address id**, so the address was validated once and its ownership can be checked. An order still copies the address (**snapshot**), so editing or deleting a saved address never changes an old order.
+- The governorate is a code from a fixed list because shipping zones (P4-T01) find the fee by that exact string: `cairo` and `Cairo` would not match, and the customer would see "no delivery there".
+
+**What each address field is for (the courier's view)**
+- `label`: the customer's own name for it ("Home"), only to pick it from a list.
+- `recipientName` and `phone`: who receives the parcel and who the courier calls; may be someone other than the account owner (a gift).
+- `governorate` -> `city` (city or district) -> `street` -> `building` (required: without it the courier stops in the street) -> `apartment` (optional: floor and flat; a villa has none) -> `notes` (optional: landmarks such as "next to the pharmacy", which matter a lot in Egypt).
+- `isDefault`: exactly one is `true` while the customer has addresses.
+
+**Part 1: the data, step by step**
+1. `common/constants/governorates.js`: 27 codes, frozen array (checked against ISO 3166-2:EG). Array, not object: nothing in the code names one governorate; the only question is "is it in the list?", and both `enum` and `z.enum` take an array.
+2. `users/user.constants.js`: `ADDRESSES_MAX` and the text length limits. **Why a constants file:** each rule lives in two places, Zod (clear `400` at the edge) and the Mongoose schema (last line of defence for scripts and seeds); a number typed in both would drift. A name must say what it limits: `GOVERNORATE_MAX` for "max addresses per user" would be read as "max governorates".
+3. `addressSchema` in `user.model.js`: a schema used **inside** another (`addresses: [addressSchema]`), not a model, so there is no addresses collection. Mongoose gives each item its own `_id` (the `:addressId` in the URL). A subdocument is saved only through its parent's `save()`.
+4. Two array validators: at most 10 items, at most one default. A unique index could not do the second: it compares documents, not items inside one array (the same reason variants got their own collection in P1-T08).
+5. `timestamps: true` (on the user) adds `createdAt` and `updatedAt` automatically; addresses do not need them.
+
+**Part 2: list and add, step by step**
+1. Route `/me/addresses`: `authenticate` (`401`) -> `authorize(ROLES.CUSTOMER)` (`403`) -> `validation` (`400`) -> controller. `.get` and `.post` chained on one `.route()`.
+2. `GET`: no service and no query. `authenticate` already loaded the whole user document, addresses included, into `req.currentUser`. Response key says what is inside: `{ addresses }`.
+3. `createAddressSchema` (`address.validation.js`):
+   - `requiredString` checks only "present and a string": `""` is a string. So required text fields need `trim()` then `min(1)`; `"   "` becomes `""` and fails. Helper `requiredText(label, max)` avoids repeating that chain.
+   - `z.enum` is a schema of its own, not a string method (`.trim().enum(...)` crashes at import). Trim first, then `.pipe(z.enum(GOVERNORATES))`, like `emailSchema` pipes into `z.email()`.
+   - Reusing `nameSchema` for `recipientName` gave the message "Name is required" on a form that has two names; build it from `requiredString('Recipient name')` with the same limits.
+   - Optional text: `optionalText` turns `""` into `undefined`, so an empty value is not stored at all.
+   - `isDefault` not accepted on create: the "one default" rule is written in one place (PATCH).
+4. `addAddress(user, data)` in `address.service.js`: count -> `409` above the max -> build a **new** object with `isDefault: user.addresses.length === 0` (never mutate the input) -> `push` -> `save()` -> return `user.addresses.at(-1)`. `push` stores a new subdocument with its own `_id`; the object passed in has no `_id`, so returning it gave the client nothing to PATCH or DELETE.
+5. Controller: `201` with `{ address }`; the service receives the **user** (already loaded), not an id, so there is no second query and no `null` case.
+- Mistakes on the way: an Arabic letter "و" glued to an imported name (a valid identifier in JavaScript, so no syntax error, but "no such export" at startup); imports without `.js` (ESM needs the full file name); `throw new Error` for an expected case (a plain `Error` means "bug" -> `500`; expected cases use `AppError`); response keys `user` for a list of addresses and `addressData`.
+
+**Why not one atomic update (decision, studied with a code sketch)**
+- The service reads, checks, then writes (**check-then-act**). A double click with 9 addresses: both requests see 9, both pass, the user ends with 11. The model validators do not catch it: each request validates its own copy in memory (10 items).
+- The alternative puts the condition inside one update (`addresses.9: { $exists: false }` = "there is no 10th item", `$size: 0` for the first address). Atomic, but harder to read, needs two tries for the default rule, and `$push` update validators check only the new item, not the array, so the model's array validators stop working there.
+- Chosen: accept and document. One user racing themselves, small harm. The atomic technique is required where several users compete for one thing: stock and order status (Phase 5).
+
+**Part 3: update and delete, step by step**
+1. Route `/me/addresses/:addressId` with `validation({ params: addressIdParamsSchema, body })`. The params schema is an **object** whose key is the param name in the route (`addressId`, not `id`), and its value reuses `objectIdSchema` (no copy of the regex). `123` -> `400`.
+2. **Ownership** (`findAddressOrThrow`): `user.addresses.id(addressId)` searches only this user's own array. Another user's address is simply not there -> `404`, the same answer as "does not exist", so nobody learns that the id exists. This is the difference from a role check: `403` says "your role may not do this"; `404` here says "you have no such address".
+3. **Work on the array in memory, then `save()`** (not `updateOne`): consistent with part 2, all array validators run, and changing the default touches several items (the positional `$` would update only the first match).
+4. `updateAddressSchema`: `...createAddressSchema.partial().shape` (every create rule, all optional), then:
+   - `isDefault: z.literal(true)`: only `true` is valid; there is no "not default" button, the default moves by choosing another address.
+   - `apartment` and `notes` with `clearableText`: a value changes it, `null` removes it, a missing key keeps it, `""` -> `400`. This is **JSON Merge Patch** (RFC 7396). Needed because in a PATCH a missing value means "do not touch", so with `optionalText` there was no way to remove old notes.
+   - `.refine(... some value !== undefined)`: at least one field; it runs after unknown keys are stripped, so `{ "foo": 1 }` is empty too.
+5. `updateAddress`: split `isDefault` from the other fields; `address.set(key, value === null ? undefined : value)` (setting `undefined` makes `save()` send `$unset`); if `isDefault`, loop over all addresses and set `item.isDefault = item === address` (`id()` returns the very object in the array, so `===` works). Both changes happen before one `save()`, so the "one default" validator always sees a valid array.
+6. `deleteAddress`: remember `wasDefault` **before** removing; `address.deleteOne()` removes the item from the array **in memory only** (this is the subdocument's method, not `User.deleteOne()`); if it was the default and items remain, `addresses[0]` (oldest) becomes default; `save()`; return the remaining addresses with `200`.
+- Mistakes on the way: the new controllers imported but not written (startup crash); `deleteOne()` without `save()` (nothing deleted); the params schema with key `id` and not used in the routes; the agreed decisions (`isDefault` in PATCH, promotion, delete response, `null`) missing; `message:` instead of Zod 4's `error:`.
+
+**Final review fixes (mentor)**
+- `VersionError` -> `409` in `globalErrorHandler`: `__v` makes Mongoose refuse a save that edits an array item by position after another request removed items (delete in one tab, edit in another). That is a conflict, not a bug, so `409` "reload and try again" instead of `500`.
+- `GET /admin/users` uses `.select('-addresses')`: staff management does not need customers' addresses (smaller list, less personal data shared).
+- Prettier formatting of `address.controller.js`.
+
+**Verification**
+- Mentor: ESLint and Prettier clean; the endpoints were not run by the mentor.
+- Learner in Postman (parts 1 and 2): first address default, second not, list, `401`, `403`, bad governorate and phone `400`, maximum `409`, empty `apartment` not stored, `isDefault` on create ignored.
+- **Still to confirm by the learner in Postman (part 3):** set the second address as default -> only one default in DB; `{}` -> `400`; `isDefault: false` -> `400`; `notes: null` -> field gone, `notes: ""` -> `400`; `:addressId` `123` -> `400`; user B PATCH/DELETE on A's address id -> `404` and A unchanged; delete the default -> the oldest remaining becomes default; delete the last -> empty list.
+
+**Concepts learned**
+- Embedded subdocument arrays (`id()`, `push`, `deleteOne()`, saving through the parent); schema-level vs query-level updates and which validators run; ownership checks vs role checks (`404` vs `403`); shared constants as one source of truth; Zod: required vs non-empty strings, `pipe` into `z.enum`, `.partial()` and `.shape` spread, `.nullable()`, `z.literal`, transforms; JSON Merge Patch semantics (missing / value / `null`); check-then-act races and when to accept them; Mongoose versioning (`__v`, `VersionError`, `optimisticConcurrency`); snapshots vs references; response shape for list, create, update and delete.
+
+**Impact on other tasks**
+- P4-T01 (shipping zones): import `GOVERNORATES` for the zone's list; a zone matches an address by the governorate code.
+- P4 (quote) and P5 (order): take an `addressId` from the body and find it with the same ownership lookup (`user.addresses.id()`, `404` if missing); copy `recipientName`, `phone`, `governorate`, `city`, `street`, `building`, `apartment`, `notes` into the order snapshot. A default can be offered when no id is sent, if that is decided then.
+- P7 (seed): seeded customers get addresses with valid governorate codes, at most one default each.

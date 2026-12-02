@@ -71,7 +71,7 @@
 - Admin and catalog manager: categories, products, variants, inventory adjustments, low-stock report.
 - The catalog manager sets and changes variant prices; every price change writes an audit entry.
 - Admin and order operator: order queue, status transitions, COD payment confirmation, staff cancellation, return requests.
-- Customer only: cart, checkout quote, placing orders, own orders, return requests, reviews, wishlist. Staff calling these get `403`.
+- Customer only: delivery addresses (P2-T09), cart, checkout quote, placing orders, own orders, return requests, reviews, wishlist. Staff calling these get `403`.
 - An admin cannot demote or deactivate themselves; at least one active admin always exists.
 
 ### Stock
@@ -198,10 +198,13 @@ src/
     middlewares/             validation.js
     validators/              objectIdSchema.js, phone.js
     email/                   sendEmail.js (the only file that talks to Resend, P2-T07)
-    constants/               roles.js (later: governorates)
+    constants/               roles.js, governorates.js (P2-T09)
   modules/
-    users/                   user.model.js, password.service.js, then user.service.js,
-                             user.controller.js, user.routes.js, user.validation.js
+    users/                   user.model.js, user.constants.js, password.service.js,
+                             user.service.js, user.controller.js, user.routes.js,
+                             user.admin.routes.js, user.validation.js,
+                             address.service.js, address.controller.js,
+                             address.validation.js (P2-T09)
     auth/                    auth.routes.js, auth.controller.js, auth.service.js,
                              auth.validation.js, auth.middleware.js (authenticate / authorize)
     ...
@@ -354,6 +357,30 @@ Agreed with the learner (the mentor's suggestions, accepted). The learner wrote 
 - **Config:** `AUTH_RATE_LIMIT_WINDOW_MINUTES` (1 to 60, default 15) and `AUTH_RATE_LIMIT_MAX` (1 to 100, default 10), in `config.rateLimit.auth` as `{ windowMs, limit }` (minutes converted to milliseconds there). The bounds only reject a broken setting: a window over an hour locks a real user out too long, more than 100 tries leaves almost no protection.
 - **Keyed by `req.ip`**, so it depends on `TRUST_PROXY_HOPS` (P1-T07). `0` is right locally; set the real number of proxies when deployed, or every user shares the proxy's counter. The library logs `ERR_ERL_UNEXPECTED_X_FORWARDED_FOR` when it sees that header with trust proxy off.
 - **Known limitations, accepted for the MVP:** counters live in process memory (reset on restart, one set per process; a shared store such as Redis fixes it); limiting by IP punishes users behind one shared IP and does not stop an attacker with many IPs. Account lockout after N failures is out of the MVP (task file).
+
+### Delivery addresses (P2-T09)
+Agreed with the learner (the mentor's suggestions, accepted). The learner wrote the first version of the routes, controllers, services and the create schema and fixed them after review; at the learner's request the mentor wrote the governorate constant, the address constants and sub-schema, finished the create schema, wrote part 3 (update and delete) and the final review fixes. Sources through Context7: Mongoose docs (`subdocs.md`: finding and removing subdocuments, saving through the parent; `validation.md`: "Update Validators Only Run For Some Operations"; `guide.md`: versioning and `optimisticConcurrency`), Zod 4 docs (`api.mdx`: `z.enum`, unknown keys stripped by `z.object`, `.partial()`, `.nullable()`, `z.literal`). Governorate list: ISO 3166-2:EG (27 governorates; Helwan and 6th of October merged back in 2011). JSON Merge Patch is RFC 7396.
+
+**Data**
+- **Governorates: one frozen array of 27 stable English codes** in `common/constants/governorates.js` (`cairo`, `kafr_el_sheikh`, `red_sea`, ...). The code is stored, never a display name (same idea as roles and order statuses), because shipping zones (P4-T01) match addresses by this exact string. An array, not an object like `ROLES`: no code ever names one governorate, it is only "is the value in the list?", and both `enum` (Mongoose) and `z.enum` (Zod) take an array. A label map (for example Arabic names) can be added later without touching stored data. In `common` because `users` and the future shipping module both read it.
+- **Address fields:** `label`, `recipientName`, `phone`, `governorate`, `city`, `street`, `building` (required), `apartment` (optional, floor and apartment as free text), `notes` (optional), `isDefault`. `building` + `apartment` replace the single `details` field of P1-T08, so the building number can never be missing (`data-model.md` and the order snapshot updated).
+- **Limits in `users/user.constants.js`:** `ADDRESSES_MAX = 10` and a maximum length per text field (`label` 30, `city` 50, `street` 100, `building` 20, `apartment` 50, `notes` 200; mentor's practical choice, not a documented rule). `recipientName` reuses `NAME_MIN`/`NAME_MAX`. Shared by the sub-schema and Zod.
+- **Sub-schema `addressSchema` in `user.model.js`**, above `userSchema` (part of the User document, not its own model). Two array validators as the last line of defence: at most `ADDRESSES_MAX` items, at most one `isDefault`. A unique index cannot enforce "one default": it compares different documents, never the items of one document's array.
+
+**Endpoints (`users` module, customer only)**
+- `GET`/`POST /api/v1/users/me/addresses`, `PATCH`/`DELETE /api/v1/users/me/addresses/:addressId`, all with `authenticate` + `authorize(ROLES.CUSTOMER)`: an address is only used for buying, and buying is customer only. Staff get `403`.
+- **Files:** `address.validation.js`, `address.service.js`, `address.controller.js` inside `users/` (an address is its own entity, naming `<entity>.<layer>.js`); the routes stay in `user.routes.js` because the paths are under `/users/me`. The module stays flat (no `addresses/` subfolder, no `admin/` folder): the file prefix already gives every file one obvious home.
+- **Ownership:** the address is looked up with `user.addresses.id(addressId)` inside the current user's own array (`findAddressOrThrow`). Not found and "belongs to someone else" give the same `404`, so an id's existence is never revealed. `:addressId` is checked as an ObjectId first (`400`). Order of checks: `401` -> `403` -> `400` -> `404`.
+- **In memory + `save()`**, not update operators: the service changes `req.currentUser.addresses` (already loaded by `authenticate`, no extra query) and saves the user. `save()` runs every validator on the whole array; `$push`/`$pull` update validators check only the pushed or pulled items, never the array (Mongoose docs). Changing the default touches several items, which is a plain loop in memory (the positional `$` updates only the first match). `save()` sends only the changed paths, so the unselected `passwordHash` is never touched.
+- **GET:** no service (the user is already loaded, same reasoning as `getMe`), `{ addresses }`. **No pagination**: an exception to "pagination on every list endpoint", because the list is capped at 10 by the schema.
+- **POST:** `isDefault` is not accepted (stripped); the first address becomes the default, later ones are not. Above the maximum -> `409`. Returns `201` with `{ address }`, read back from the array after `save()` (`push` stores a new subdocument with its own `_id`, not the object passed in). Optional text sent as `""` (or only spaces) is not stored at all.
+- **PATCH:** every field optional (`createAddressSchema.partial()`), at least one required (`400`). `isDefault` accepts only `true` (`z.literal(true)`); `false` -> `400`. The default moves only by choosing another address, so a user with addresses always has exactly one default. Making one address the default sets every other to `false` in the same `save()`. Optional fields are removed with **`null`** (JSON Merge Patch, RFC 7396: a missing key = keep, a value = change, `null` = remove); `""` -> `400`, so there is one way to remove. In the service, `null` becomes `undefined`, which `save()` turns into `$unset`. Returns `200` with `{ address }`.
+- **DELETE:** deleting the default promotes the **oldest remaining** address (first in the array, insertion order), so the rule "exactly one default while addresses exist" always holds and checkout (P4) can rely on it. Returns `200` with `{ addresses }` (the remaining ones), not `204`: the default may have moved, and the client sees it without a second `GET`.
+- **Admin user list** (`GET /admin/users`) leaves `addresses` out (`.select('-addresses')`): staff management does not need them. `GET /users/me` still includes them.
+
+**Concurrency**
+- **Known limitation, accepted:** the maximum count and "first address is default" are check-then-act on a copy loaded by `authenticate`. Two requests from the same user at the same moment (double click) both see 9 addresses and both save (11), or both see none and both become default. One user racing themselves, small harm, fixable by the user. Rejected: atomic conditional updates (filter `addresses.9: { $exists: false }`, `$size: 0`), which need two tries for the default rule and bypass the array validators; that technique is practiced where it is required (stock and order status, Phase 5). Studied, not used: `optimisticConcurrency: true` on the User schema would turn the race into a `VersionError`, but it applies to every `save()` of a user (for example forgot-password), where a conflict would behave differently for known emails.
+- **`VersionError` -> `409`** in the global error handler. Mongoose's default array versioning (`__v`) still rejects a save that edits an array item by position after another request removed items (a delete in one tab, an edit in another). It is a conflict, not a server bug, so the client gets `409` "changed by another request, reload" instead of a generic `500`.
 
 ## Open (the learner decides during `/plan-task`)
 - Transactions versus compensating steps for order creation.

@@ -27,10 +27,10 @@ Reset token storage: two fields on the user (at most one pending reset; a new re
 Decision: **role is a single enum field** (see `docs/02-decisions.md`).
 
 ### Address (embedded in User)
-Fields: `label`, `recipientName`, `phone`, `governorate`, `city`, `street`, `details`, `notes`, `isDefault`. Each has its own `_id`.
-- Bounded (max 10, enforced in validation), always read with the user, never queried alone, ownership is implied by the parent.
-- At most one address has `isDefault = true` (enforced in the service).
-- `governorate` must be a known governorate because shipping zones match on it.
+Fields: `label`, `recipientName`, `phone`, `governorate`, `city`, `street`, `building`, `apartment` (optional: floor and apartment, free text), `notes` (optional), `isDefault`. Each has its own `_id`. (P2-T09 replaced the single `details` field with `building` (required) and `apartment` (optional), so the building number can never be missing.)
+- Bounded (max 10, `ADDRESSES_MAX`), always read with the user, never queried alone, ownership is implied by the parent.
+- Exactly one address has `isDefault = true` while the user has any (enforced in the service; an array validator refuses more than one as a last line of defence).
+- `governorate` is a code from the shared constant `GOVERNORATES` (27 codes such as `cairo`, `red_sea`) because shipping zones match on this exact string.
 - An order keeps a **snapshot** of the address, not a reference (see Order).
 
 Decision: **addresses are embedded** (see `docs/02-decisions.md`).
@@ -146,7 +146,7 @@ An order is a closed financial event: it must explain itself years later, even i
 | orderNumber | String | required, **unique**, human readable (for example `ORD-20261124-K7M2QX`); generation method decided in P5-T01 |
 | userId | ObjectId (ref User) | required |
 | items | [OrderItem] | embedded, non-empty, maximum count |
-| shippingAddress | object | embedded **snapshot**: recipientName, phone, governorate, city, street, details, notes |
+| shippingAddress | object | embedded **snapshot**: recipientName, phone, governorate, city, street, building, apartment, notes |
 | subtotal, discount, shippingFee, total | Number | integers in piasters, `>= 0`; `discount <= subtotal` (the coupon applies to the subtotal only); `total = subtotal - discount + shippingFee` |
 | currency | String | `EGP` |
 | coupon | object or null | `{ couponId, code, type, value }` (couponId is a reference used to release usage on cancel; the rest is a snapshot) |

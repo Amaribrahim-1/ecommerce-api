@@ -59,7 +59,8 @@ erDiagram
         string governorate
         string city
         string street
-        string details
+        string building
+        string apartment
         string notes
         boolean isDefault
     }
