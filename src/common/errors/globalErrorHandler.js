@@ -19,6 +19,16 @@ const handleValidationError = (err) => {
   return new AppError(`Invalid input data. ${messages.join(', ')}`, 400);
 };
 
+// Mongoose versioning (__v): save() refuses a change made on an old copy of a
+// document whose array was changed in between (for example, one request
+// removes an address while another edits an address by its old position).
+// Mongoose docs, guide.md, "versionKey". A conflict, not a server bug.
+const handleVersionError = () =>
+  new AppError(
+    'This record was changed by another request. Reload it and try again.',
+    409,
+  );
+
 const handleMalformedJson = () =>
   new AppError('Request body is not valid JSON.', 400);
 
@@ -37,6 +47,7 @@ const translateError = (err) => {
   if (err.code === 11000) return handleDuplicateKeyError(err);
   if (err.name === 'CastError') return handleCastError(err);
   if (err.name === 'ValidationError') return handleValidationError(err);
+  if (err.name === 'VersionError') return handleVersionError();
   // express.json() (body-parser) raises this for a body that is not valid JSON.
   if (err.type === 'entity.parse.failed') return handleMalformedJson();
   // express.json() raises this when the body is bigger than the configured limit.
