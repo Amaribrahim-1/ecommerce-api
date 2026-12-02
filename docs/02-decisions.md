@@ -207,6 +207,10 @@ src/
                              address.validation.js (P2-T09)
     auth/                    auth.routes.js, auth.controller.js, auth.service.js,
                              auth.validation.js, auth.middleware.js (authenticate / authorize)
+    audit/                   auditLog.constants.js, auditLog.model.js, auditLog.service.js
+                             (recordAudit, the only door for other modules),
+                             auditLog.validation.js, auditLog.controller.js,
+                             auditLog.admin.routes.js (P2-T10)
     ...
 scripts/                     seed and other scripts, outside src
 ```
@@ -381,6 +385,37 @@ Agreed with the learner (the mentor's suggestions, accepted). The learner wrote 
 **Concurrency**
 - **Known limitation, accepted:** the maximum count and "first address is default" are check-then-act on a copy loaded by `authenticate`. Two requests from the same user at the same moment (double click) both see 9 addresses and both save (11), or both see none and both become default. One user racing themselves, small harm, fixable by the user. Rejected: atomic conditional updates (filter `addresses.9: { $exists: false }`, `$size: 0`), which need two tries for the default rule and bypass the array validators; that technique is practiced where it is required (stock and order status, Phase 5). Studied, not used: `optimisticConcurrency: true` on the User schema would turn the race into a `VersionError`, but it applies to every `save()` of a user (for example forgot-password), where a conflict would behave differently for known emails.
 - **`VersionError` -> `409`** in the global error handler. Mongoose's default array versioning (`__v`) still rejects a save that edits an array item by position after another request removed items (a delete in one tab, an edit in another). It is a conflict, not a server bug, so the client gets `409` "changed by another request, reload" instead of a generic `500`.
+
+### Audit log (P2-T10)
+Agreed with the learner (the mentor's suggestions, accepted). At the learner's request the mentor wrote the whole task, the review fixes, the comments and this section. Sources through Context7: Mongoose docs (`timestamps.md`: `timestamps` as an object, immutable `createdAt`, `overwriteImmutable`; `transactions.md`: `session` option), Zod 4 docs (`api.mdx`: `z.iso.datetime()` and its `offset` option), MongoDB Manual ("Use Indexes to Sort Query Results", "The ESR Guideline").
+
+**Module and boundaries**
+- **Own module `modules/audit/`** (`auditLog.constants.js`, `auditLog.model.js`, `auditLog.service.js`, `auditLog.validation.js`, `auditLog.controller.js`, `auditLog.admin.routes.js`), not `common`: it has a model and an endpoint, so it is a business area.
+- **Other modules call `recordAudit` only**, never the `AuditLog` model. Dependencies go one way: `users` (and later `catalog`, `orders`, ...) import `audit`; `audit` imports no business module (only `auth.middleware.js` for its route guard, like every module).
+- `recordAudit(entry, { session })`: `entry` = `actor` (the loaded `req.currentUser`, so the role saved is the real current one), `action`, `entityType`, `entityId`, `before`, `after`, optional `reason`. Written with `new AuditLog(...).save({ session })`, so the same call works inside a transaction (P5).
+
+**Decisions**
+1. **A failed audit write fails the request** (the error is not caught): the client gets `500` instead of a success that left no trace. The brief asks for financial and inventory changes to be logged, so the log is part of the operation. **Known gap, accepted until P5-T02:** without a transaction, the main change is already saved when the audit write fails (a change without an entry and a `500`). Rare (the database fails between two writes). From P5-T02 the main change and its entry are written in one transaction (`{ session }`), all or nothing. Rejected: swallow and only log (changes to money and stock could pass unrecorded, silently); a transaction now (not studied yet, belongs to P5).
+2. **Action names: `<entity>.<what happened>`** (`user.role_changed`, `user.status_changed`, later `variant.price_changed`, `order.status_changed`, ...). The name says what it is about before what happened, so `user.status_changed` and `order.status_changed` never mix, and names follow one rule. `data-model.md` and `order-state-machine.md` were updated to this form. Rejected: bare names (`role_changed`, `order_status_changed`), each invented separately.
+3. **Only the actions and entity types used today** are in `auditLog.constants.js` (frozen objects, read by the schema `enum`, by `z.enum` and by callers). Each later task adds its own (one line), like the User fields (P2-T01). The stock `reason` enum comes with P3-T05; until then `reason` is optional free text.
+4. **Append-only, enforced by the design:** no update or delete endpoint; the service exports no update or delete function; every field `immutable: true` (Mongoose ignores changes to them in `save()` and update queries); `timestamps: { createdAt: true, updatedAt: false }`; `versionKey: false` (nothing is ever updated, so `__v` has no job). Known: `immutable` can be bypassed on purpose (`overwriteImmutable`, `strict: false`, `replaceOne`) and does not stop deletes, so it guards against mistakes, not against someone with database access. The real guard in production is a database user that can only insert and read (outside the MVP). Rejected: query middleware that throws on every update/delete query (many hooks, easy to miss one).
+
+**Data**
+- `actorRole` is a snapshot of the actor's role at that moment (the role can change later). `entityType` + `entityId` is a polymorphic reference: `entityId` has no `ref` and is never populated.
+- `before` and `after` hold **only the changed fields** (`{ role: 'customer' }` -> `{ role: 'order_operator' }`). **Never a password hash, a token or any secret**: admins read this log and it is never deleted.
+- **Indexes end with the list's sort** (`createdAt: -1, _id: -1`): `{ entityType, entityId, createdAt: -1, _id: -1 }`, `{ actorId, createdAt: -1, _id: -1 }`, `{ createdAt: -1, _id: -1 }`. MongoDB uses an index for a sort only when the sort keys appear in it in the same order (or all reversed), after equality filters on the keys before them. Without `_id` at the end, every page would be sorted in memory, and this collection only grows. Filtering by `action` alone has no index of its own (accepted: it walks the `createdAt` index; the admin usually adds an entity or a date range).
+
+**Endpoint: `GET /api/v1/admin/audit-logs` (admin only, `auditLog.admin.routes.js`)**
+- Read only. `authenticate, authorize(ROLES.ADMIN)` set once with `router.use()`, like `/admin/users`.
+- Filters (all optional, combined with AND): `entityType`, `entityId`, `actorId` (ObjectId format, `400` if malformed), `action` (from the constants), `from`, `to`. Pagination convention of P2-T05; newest first (`-createdAt -_id`); response `{ auditLogs }` + `meta`.
+- **`from` / `to`: a full ISO 8601 date and time with `Z` or an offset** (`z.iso.datetime({ offset: true })`, for example `2026-12-02T00:00:00+02:00` for Cairo midnight), turned into a `Date`; both ends inclusive (`$gte`, `$lte`). A plain date (`2026-12-02`) is refused: as `to` it would mean midnight and silently drop that whole day. `from` after `to` -> `400`. Stored dates stay UTC (code conventions).
+- The actor is returned as `actorId` only (no populate): the admin client can look the user up. Revisit if an admin screen needs names in the list.
+- Known: `countDocuments` on a large unfiltered log reads the whole `createdAt` index. Fine for the MVP; revisit (for example a date range by default) if the log gets big.
+
+**Retrofit of P2-T05 (role and status changes)**
+- `changeUserRole(actor, targetId, role)` and `changeUserStatus(actor, targetId, isActive)` now receive the whole actor (`req.currentUser`) instead of its id, and write one entry after the change: `user.role_changed` with `before.role`/`after.role`, `user.status_changed` with `before.isActive`/`after.isActive`.
+- **The update is conditional on the value that was read** (`updateUserIfUnchanged`: filter `{ _id, <field>: <value read> }`). So the `before` in the log is exactly what was replaced. If another request changed (or deleted) the user in between, nothing matches -> `409` "changed by another request", nothing is written and nothing is logged. This also fixed an old gap: a user deleted between the read and the update used to give `200` with `user: null`.
+- The same-value `409` (P2-T05) keeps "changes" that did not happen out of the log. Self-service profile edits are not audited (P2-T06).
 
 ## Open (the learner decides during `/plan-task`)
 - Transactions versus compensating steps for order creation.

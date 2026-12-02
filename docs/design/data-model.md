@@ -41,16 +41,18 @@ Append-only record of who changed what and when.
 |---|---|---|
 | actorId | ObjectId (ref User) | required |
 | actorRole | String | role at the time of the action (it can change later) |
-| action | String enum | for example `price_changed`, `stock_adjusted`, `role_changed`, `coupon_changed`, `order_status_changed`, `payment_status_changed` |
-| entityType | String | for example `Variant`, `Order`, `Coupon`, `User` |
+| action | String enum | `<entity>.<what happened>`. Built in P2-T10: `user.role_changed`, `user.status_changed`. Planned (each added by its task): `variant.price_changed`, `variant.stock_adjusted`, `coupon.created`, `coupon.changed`, `order.status_changed`, `order.payment_status_changed` |
+| entityType | String enum | the model name: `User` (P2-T10); later `Variant`, `Product`, `Coupon`, `ShippingZone`, `Order` |
 | entityId | ObjectId | required |
 | before, after | Mixed | old and new values (only the changed fields) |
-| reason | String enum | required for every stock change: `initial_stock`, `restock`, `damaged`, `lost`, `correction` (manual, P3-T05) and `order_placed`, `order_cancelled` (automatic, P5) |
-| note | String | optional free text from staff |
-| meta | Mixed | small extra context, for example `{ change: -2 }` or `{ orderId }` for stock changes caused by an order |
-| createdAt | Date | automatic |
+| reason | String | optional free text in P2-T10; becomes an enum, required for every stock change, in P3-T05: `initial_stock`, `restock`, `damaged`, `lost`, `correction` (manual) and `order_placed`, `order_cancelled` (automatic, P5) |
+| note | String | optional free text from staff (added when a task needs it) |
+| meta | Mixed | small extra context, for example `{ change: -2 }` or `{ orderId }` for stock changes caused by an order (added in P3-T05) |
+| createdAt | Date | automatic; no `updatedAt` (an entry is never updated) |
 
-Indexes: `{ entityType, entityId, createdAt: -1 }` (history of one entity) and `{ actorId, createdAt: -1 }` (activity of one person).
+Every field is `immutable`, and there is no `__v` (`versionKey: false`).
+
+Indexes (each ends with the list's sort, `createdAt: -1, _id: -1`): `{ entityType, entityId, createdAt: -1, _id: -1 }` (history of one entity), `{ actorId, createdAt: -1, _id: -1 }` (activity of one person) and `{ createdAt: -1, _id: -1 }` (newest entries, date range).
 Why its own collection: it is unbounded, it is queried alone, and it is never edited.
 
 **The audit log is also the stock ledger.** There is no separate `InventoryAdjustment` collection: every stock change (manual or by an order) writes one AuditLog entry with `entityType: "Variant"`, `before.stock`, `after.stock`, `reason` and `meta.change`. The current stock lives only on the Variant; the log explains how it got there. Why: one place to read history, and the brief asks for an audit of inventory changes anyway. Revisit (a dedicated ledger collection) only if stock history needs its own reports.

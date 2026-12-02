@@ -394,3 +394,64 @@ Addresses were new to the learner, as a domain (what a courier needs) and as cod
 - P4-T01 (shipping zones): import `GOVERNORATES` for the zone's list; a zone matches an address by the governorate code.
 - P4 (quote) and P5 (order): take an `addressId` from the body and find it with the same ownership lookup (`user.addresses.id()`, `404` if missing); copy `recipientName`, `phone`, `governorate`, `city`, `street`, `building`, `apartment`, `notes` into the order snapshot. A default can be offered when no id is sent, if that is decided then.
 - P7 (seed): seeded customers get addresses with valid governorate codes, at most one default each.
+
+## 2026-12-02 - P2-T10 Audit log module
+
+The audit log was completely new to the learner. The mentor explained the task in three parts (the log itself, the retrofit of P2-T05, the list endpoint) with four decisions; the learner accepted all four suggestions and asked the mentor to write the whole task, then review it, fix what the review found, and explain everything. Decisions: `docs/02-decisions.md`, "Audit log (P2-T10)".
+
+**What an audit log is, and why the shop needs one**
+- A permanent record of **who changed what, when, and from what to what**. Example: a shoe's price drops from 1500 to 150 EGP, or a customer suddenly becomes an admin. Without a log nobody can answer "who did this?". With one, the admin opens the history of that variant or that user and sees the entry.
+- The brief asks for it ("log financial, inventory ... changes with the user identity and timestamp"). From now on, every task that changes money, stock, roles, coupons or order status writes an entry (P3-T04/T05, P4-T01/T04, P5-T02/T05, P6).
+- It is also the **stock ledger** (P1-T08): the Variant holds the current stock, the log explains how it got there.
+- **Audit log vs request log:** `morgan` prints every HTTP request for developers and is thrown away. The audit log stores business changes, for the shop owner, forever, in the database.
+
+**The rules of an audit trail (the concepts behind the code)**
+- **Append-only / immutable:** entries are only added, never edited or deleted. A history that can be rewritten proves nothing.
+- **Snapshot of the actor:** store the actor's role *at that moment* (`actorRole`), because roles change. "An order operator did this" must stay true after they become an admin.
+- **Only the changed fields** in `before` / `after`, and never secrets (hashes, tokens): admins read the log and it is never deleted.
+- **Designed for the questions it must answer:** "what happened to this document?" and "what did this person do?", newest first. The indexes come from those questions.
+
+**Part 1: the log itself, step by step**
+1. `audit/auditLog.constants.js`: `AUDIT_ACTIONS` and `AUDIT_ENTITY_TYPES`, frozen objects, like `ROLES`. A typo becomes `undefined` (caught by the schema `enum`) instead of a wrong string stored forever. Names are `<entity>.<what happened>` (`user.role_changed`). Only what is used today; each later task adds its line.
+2. `audit/auditLog.model.js`:
+   - `actorId` (ObjectId, `ref: 'User'`), `actorRole` (enum of `ROLES`), `action`, `entityType` (enums from the constants), `entityId` (ObjectId, **no** `ref`: it may point to a User, a Variant, an Order..., this is a **polymorphic reference**), `before` / `after` (`Mixed`: the shape depends on the action), `reason` (optional text for now).
+   - Every field `immutable: true`: Mongoose ignores changes to it in `save()` and in update queries. A guard against mistakes, not against someone with database access (it can be bypassed on purpose, and it does not stop deletes).
+   - `timestamps: { createdAt: true, updatedAt: false }`: `timestamps` accepts an object, so only `createdAt` is set. An entry is never updated, so `updatedAt` has no meaning. `versionKey: false` for the same reason (`__v` only protects updates done with `save()`).
+3. `audit/auditLog.service.js` -> `recordAudit(entry, { session })`: builds the document from `actor._id` and `actor.role` plus the rest, then `save({ session })`. There is no update or delete function: the service is the only door other modules use, so "append-only" is also guaranteed by what the module exports.
+4. **Why a module of its own** (not `common`): it has a model and an endpoint, so it is a business area. **Direction of dependencies:** `users` imports `audit`; `audit` never imports `users` (or catalog, orders). The model's `ref: 'User'` is only a string, not an import. Same rule as `auth -> users`.
+
+**Decision 1, explained: what if writing the entry fails?**
+- Two writes happen one after the other: change the role, then write the entry. Without a **transaction**, MongoDB cannot undo the first write if the second one fails.
+- Chosen: do not catch the error. The admin gets `500` (something went wrong, check), never a `200` for a change that left no trace. The rare remaining gap (role changed, no entry, `500`) is closed in P5-T02, where the change and its entry go into one transaction. That is why `recordAudit` already accepts `{ session }`: in P5 the caller passes it and nothing else changes.
+- Swallowing the error was rejected: changes to money and stock could pass unrecorded, silently, which defeats the whole feature.
+
+**Part 2: the retrofit of P2-T05, step by step**
+1. The controllers pass `req.currentUser` (the whole actor) instead of its id: the service needs the id (not-self check) and the role (for the log). It comes from the verified token, never from the body.
+2. `changeUserRole` / `changeUserStatus` keep the same checks (self `409`, not found `404`, same value `409`, last active admin `409`).
+3. The update is now **conditional** (`updateUserIfUnchanged`): the filter is `{ _id, role: <the role we read> }`. Why: between our read and our write, another admin could change the same user. A plain update would still succeed, and the log would say "before: customer" while the real before was something else. With the value in the filter, the update matches nothing in that case -> `409`, no write, no entry. This is the same **check-then-act** problem as in P2-T09, solved here with the atomic conditional update that Phase 5 uses for stock and order status. Bonus: a user deleted in between no longer gives `200` with `user: null`.
+4. After the update, `recordAudit({ actor, action: AUDIT_ACTIONS.USER_ROLE_CHANGED, entityType: AUDIT_ENTITY_TYPES.USER, entityId, before: { role: old }, after: { role: new } })`, awaited, not caught.
+5. The same-value `409` from P2-T05 now pays off: a "change" that changes nothing never reaches the log.
+
+**Part 3: reading the log, step by step**
+1. `auditLog.admin.routes.js`, mounted at `/api/v1/admin/audit-logs` in `routes.js`. `router.use(authenticate, authorize(ROLES.ADMIN))` once, then only `GET /` (no POST, PATCH or DELETE: entries are written by services, not through the API).
+2. `auditLog.validation.js` -> `listAuditLogsQuerySchema`: the pagination fields spread in; `entityType` and `action` with `z.enum` on the constants (a wrong name -> `400`, not an empty page); `entityId` and `actorId` with `objectIdSchema` (`400`, never a `CastError`); `from` / `to` with `z.iso.datetime({ offset: true })` then `.transform(value => new Date(value))`, and an object `.refine` so `from` after `to` -> `400`.
+   - Why a full date and time and not `2026-12-02`: as `to`, a plain date means midnight, so the whole day would silently disappear from the result. With the offset the admin can send Cairo time (`2026-12-02T00:00:00+02:00`); it is converted to UTC for the query.
+3. `auditLog.service.js` -> `listAuditLogs(query)`: build the filter only from the keys that were sent; `createdAt: { $gte: from, $lte: to }`; then `find` + `countDocuments` on the same filter in `Promise.all`, sorted `-createdAt -_id` (the P2-T05 convention). Mongoose casts the string ids in the filter to ObjectIds by the schema.
+4. Controller: `{ auditLogs }` + `buildPaginationMeta`, same shape as `/admin/users`.
+
+**Review fixes (mentor)**
+- **Indexes now end with `_id: -1`.** MongoDB uses an index for a sort only if the sort keys are in the index in the same order (or all reversed), after equality filters on the keys before them (MongoDB Manual, "Use Indexes to Sort Query Results"; the ESR guideline: Equality, Sort, Range). The list sorts by `createdAt` **and** `_id`, so an index on `createdAt` alone left the final sort to memory, on a collection that only grows. Example: `find({ entityType: 'User', entityId: X }).sort('-createdAt -_id')` walks `{ entityType, entityId, createdAt: -1, _id: -1 }` already in order and stops after `limit` entries.
+- A comment in `recordAudit`: never put secrets in `before` / `after`.
+- Docs: action names changed to `<entity>.<what happened>` in `data-model.md` and `order-state-machine.md`; the AuditLog table and indexes updated; the folder tree lists `audit/`.
+
+**Verification**
+- Mentor: ESLint and Prettier clean; `listAuditLogsQuerySchema` checked with `safeParse` (empty query gets defaults; Cairo offset converted to UTC; a plain date, `from` after `to`, an unknown action and a malformed id give `400`). The endpoints were **not** run against the database by the mentor.
+- **Still to confirm by the learner in Postman:** change a role -> `200` and one entry in `auditlogs` with `actorId`, `actorRole`, `action`, `before.role`, `after.role`, `createdAt` (no `updatedAt`, no `__v`); same role again -> `409` and no new entry; change status -> one `user.status_changed` entry; `GET /admin/audit-logs?entityId=<that user>` -> only that user's entries, newest first; `?action=foo` -> `400`; `?from=2026-12-02` -> `400`; no token -> `401`; catalog manager, order operator, customer -> `403`.
+
+**Concepts learned**
+- Audit trails: append-only, immutability and its limits, actor snapshots, before/after of changed fields only, no secrets; polymorphic references (`entityType` + `entityId`); designing indexes from the queries (equality, then sort; sort keys in index order; tie-breaker in the index); `timestamps` as an object, `versionKey: false`, `immutable`; cross-module calls in a modular monolith (one public service function, one-way dependencies); two writes without a transaction and what "fail the request" really means; conditional updates to make a logged "before" exact; ISO 8601 date-times with offsets vs plain dates, UTC storage.
+
+**Impact on other tasks**
+- Every task that changes money, stock, roles, coupons or order status calls `recordAudit` and adds its action (and entity type) to `auditLog.constants.js`: P3-T04 `variant.price_changed`, P3-T05 `variant.stock_adjusted` (adds the `reason` enum and `meta`), P3 product creation, P4-T01 shipping zones, P4-T04 coupons, P5-T02/T05 stock by orders, P6 order and payment status.
+- P5-T02: pass `{ session }` to `recordAudit` so the change and its entry are one transaction; then revisit decision 1 for the user changes too.
+- P7 (seed): seeded stock goes through the inventory-adjustment service, so it writes `initial_stock` entries with the seed's admin as actor.

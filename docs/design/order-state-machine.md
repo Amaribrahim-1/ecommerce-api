@@ -61,10 +61,10 @@ Every row also appends one `statusHistory` entry `{ status, at, by, byRole, note
 | # | From | To | Who | Guard (checked on the server) | Side effects |
 |---|---|---|---|---|---|
 | T0 | (none) | `pending` | customer | cart valid, stock and coupon available (P5) | `paymentStatus = pending`; stock deducted per item; coupon `usedCount + 1`; cart cleared; one stock audit entry per variant (reason `order_placed`). All in one transaction. |
-| T1 | `pending` | `accepted` | admin, order operator | status is still `pending` | audit `order_status_changed` |
-| T2 | `accepted` | `packing` | admin, order operator | status is still `accepted` | audit `order_status_changed` |
-| T3 | `packing` | `shipped` | admin, order operator | status is still `packing` | `shipment.shippedAt = now`; optional `shipment.carrier`, `shipment.trackingNote`; audit `order_status_changed` |
-| T4 | `shipped` | `delivered` | admin, order operator | status is still `shipped` | `shipment.deliveredAt = now` (this also starts the return window); audit `order_status_changed`. **Payment does not change here** (see section 2). |
+| T1 | `pending` | `accepted` | admin, order operator | status is still `pending` | audit `order.status_changed` |
+| T2 | `accepted` | `packing` | admin, order operator | status is still `accepted` | audit `order.status_changed` |
+| T3 | `packing` | `shipped` | admin, order operator | status is still `packing` | `shipment.shippedAt = now`; optional `shipment.carrier`, `shipment.trackingNote`; audit `order.status_changed` |
+| T4 | `shipped` | `delivered` | admin, order operator | status is still `shipped` | `shipment.deliveredAt = now` (this also starts the return window); audit `order.status_changed`. **Payment does not change here** (see section 2). |
 | T5 | `pending` | `cancelled` | customer (own order), admin, order operator | status is still `pending` | see "Cancellation side effects" |
 | T6 | `accepted` | `cancelled` | customer (own order), admin, order operator | status is still `accepted` | see "Cancellation side effects" |
 | T7 | `packing` | `cancelled` | admin, order operator | status is still `packing` | see "Cancellation side effects" |
@@ -75,7 +75,7 @@ All in **one transaction**, and the status update is the **first** step (it deci
 2. `paymentStatus` from `pending` to `voided` (section 2, P2).
 3. Stock restored: `$inc +quantity` on each `items.variantId`, with one stock audit entry per variant (reason `order_cancelled`, `meta.orderId`).
 4. If the order has a coupon: `usedCount - 1` on `coupon.couponId`.
-5. Audit `order_status_changed` and `payment_status_changed`.
+5. Audit `order.status_changed` and `order.payment_status_changed`.
 
 If step 1 matches nothing, the transaction is aborted and **nothing** in steps 2 to 5 runs. This is what stops a double-click "cancel" from restoring the stock twice.
 
@@ -125,8 +125,8 @@ stateDiagram-v2
 | # | From | To | Who | Guard | Side effects |
 |---|---|---|---|---|---|
 | P0 | (none) | `pending` | system, inside T0 | `paymentMethod = cod` | none extra |
-| P1 | `pending` | `paid` | admin, order operator | order `status = delivered` **and** `paymentMethod = cod` **and** `paymentStatus` is still `pending` (all three in the update filter) | `paidAt = now`, `paymentConfirmedBy = staff id`; audit `payment_status_changed` |
-| P2 | `pending` | `voided` | system, only as step 2 of a cancellation | order is being cancelled in the same transaction | audit `payment_status_changed` (in the cancellation transaction) |
+| P1 | `pending` | `paid` | admin, order operator | order `status = delivered` **and** `paymentMethod = cod` **and** `paymentStatus` is still `pending` (all three in the update filter) | `paidAt = now`, `paymentConfirmedBy = staff id`; audit `order.payment_status_changed` |
+| P2 | `pending` | `voided` | system, only as step 2 of a cancellation | order is being cancelled in the same transaction | audit `order.payment_status_changed` (in the cancellation transaction) |
 
 `paid` and `voided` are final. There is no endpoint that sets `voided` directly.
 
