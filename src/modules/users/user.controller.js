@@ -33,25 +33,25 @@ export const listUsersController = async (req, res) => {
   sendSuccess(res, 200, { users }, meta);
 };
 
-// PATCH /admin/users/:id/role. The actor id is the string virtual "id" of the
-// loaded user (not "_id", which is an ObjectId), so it compares with === to
-// the :id param.
+// PATCH /admin/users/:id/role. The whole current user is passed as the actor:
+// the service compares its id with the target and writes its id and role to
+// the audit log (P2-T10). It comes from the verified token, never the body.
 export const changeUserRoleController = async (req, res) => {
-  const actorId = req.currentUser.id;
+  const actor = req.currentUser;
   const { id: targetId } = req.validated.params;
   const { role } = req.validated.body;
 
-  const updatedUser = await changeUserRole(actorId, targetId, role);
+  const updatedUser = await changeUserRole(actor, targetId, role);
   sendSuccess(res, 200, { user: updatedUser });
 };
 
 // PATCH /admin/users/:id/status.
 export const changeUserStatusController = async (req, res) => {
-  const actorId = req.currentUser.id;
+  const actor = req.currentUser;
   const { id: targetId } = req.validated.params;
   const { isActive } = req.validated.body;
 
-  const updatedUser = await changeUserStatus(actorId, targetId, isActive);
+  const updatedUser = await changeUserStatus(actor, targetId, isActive);
   sendSuccess(res, 200, { user: updatedUser });
 };
 

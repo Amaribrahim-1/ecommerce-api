@@ -3,6 +3,11 @@
 // never from the client) and turns the result into a response.
 import { ROLES, STAFF_ROLES } from '../../common/constants/roles.js';
 import { AppError } from '../../common/errors/AppError.js';
+import { recordAudit } from '../audit/auditLog.service.js';
+import {
+  AUDIT_ACTIONS,
+  AUDIT_ENTITY_TYPES,
+} from '../audit/auditLog.constants.js';
 import { hashPassword } from './password.service.js';
 import { User } from './user.model.js';
 
@@ -118,10 +123,33 @@ const updateUserById = (userId, update) =>
     runValidators: true,
   });
 
+// Changes one field of another user, but only if it still has the value read
+// before (the expected value is part of the filter). So the "before" written
+// to the audit log is exactly what was replaced: if another request changed
+// the user in between, nothing matches, nothing is written and nothing is
+// logged. null here means "changed (or deleted) since we read it" -> 409.
+const updateUserIfUnchanged = async (targetId, field, expected, value) => {
+  const updatedUser = await User.findOneAndUpdate(
+    { _id: targetId, [field]: expected },
+    { [field]: value },
+    { returnDocument: 'after', runValidators: true },
+  );
+
+  if (!updatedUser) {
+    throw new AppError(
+      'The user was changed by another request. Reload and try again',
+      409,
+    );
+  }
+  return updatedUser;
+};
+
+// actor is req.currentUser (the admin, loaded from the database): its id is
+// compared with the target, and its id and role are written to the audit log.
 // Steps: not self -> exists (404) -> real change (409) -> would it remove an
-// active admin? -> update.
-export const changeUserRole = async (actorId, targetId, role) => {
-  assertNotSelf(actorId, targetId);
+// active admin? -> update -> audit entry.
+export const changeUserRole = async (actor, targetId, role) => {
+  assertNotSelf(actor.id, targetId);
   const targetUser = await findUserOrThrow(targetId);
 
   // A request that changes nothing is a conflict, not a silent success, so
@@ -139,14 +167,32 @@ export const changeUserRole = async (actorId, targetId, role) => {
     await assertAnotherActiveAdminExists();
   }
 
-  return updateUserById(targetId, { role });
+  const updatedUser = await updateUserIfUnchanged(
+    targetId,
+    'role',
+    targetUser.role,
+    role,
+  );
+
+  // Written after the change, and its failure is not caught: the admin gets
+  // a 500 instead of a success that left no trace (P2-T10 decision 1).
+  await recordAudit({
+    actor,
+    action: AUDIT_ACTIONS.USER_ROLE_CHANGED,
+    entityType: AUDIT_ENTITY_TYPES.USER,
+    entityId: updatedUser._id,
+    before: { role: targetUser.role },
+    after: { role: updatedUser.role },
+  });
+
+  return updatedUser;
 };
 
 // Same steps as changeUserRole. A deactivated user's current token stops
 // working on the next request: the auth middleware loads the user every time
 // and answers 401 for an inactive account.
-export const changeUserStatus = async (actorId, targetId, isActive) => {
-  assertNotSelf(actorId, targetId);
+export const changeUserStatus = async (actor, targetId, isActive) => {
+  assertNotSelf(actor.id, targetId);
   const targetUser = await findUserOrThrow(targetId);
 
   if (targetUser.isActive === isActive) {
@@ -163,7 +209,23 @@ export const changeUserStatus = async (actorId, targetId, isActive) => {
     await assertAnotherActiveAdminExists();
   }
 
-  return updateUserById(targetId, { isActive });
+  const updatedUser = await updateUserIfUnchanged(
+    targetId,
+    'isActive',
+    targetUser.isActive,
+    isActive,
+  );
+
+  await recordAudit({
+    actor,
+    action: AUDIT_ACTIONS.USER_STATUS_CHANGED,
+    entityType: AUDIT_ENTITY_TYPES.USER,
+    entityId: updatedUser._id,
+    before: { isActive: targetUser.isActive },
+    after: { isActive: updatedUser.isActive },
+  });
+
+  return updatedUser;
 };
 
 // The user updates their own profile; userId comes from the verified token.
