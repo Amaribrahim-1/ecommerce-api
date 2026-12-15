@@ -1,7 +1,7 @@
 // Turns the fields of a PATCH body into one MongoDB update, following JSON
 // Merge Patch: a value sets the field ($set), null removes it ($unset).
 // Used by every PATCH that can remove an optional field (categories,
-// products, and later variants).
+// products, variants).
 // - A field is never in both operators: MongoDB refuses an update where $set
 //   and $unset touch the same path.
 // - null is never sent to $set, or MongoDB would store null instead of

@@ -5,7 +5,8 @@
 //
 // Naming: "<entity>.<what happened>", so the name says what it is about
 // (user.status_changed and a later order.status_changed never mix).
-// Each later task adds its own actions here (P3: variant.price_changed, ...):
+// Each later task adds its own actions here (P3-T05: variant.stock_adjusted,
+// ...):
 // only what is used today, like the User fields.
 export const AUDIT_ACTIONS = Object.freeze({
   USER_ROLE_CHANGED: 'user.role_changed',
