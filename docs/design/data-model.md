@@ -41,8 +41,8 @@ Append-only record of who changed what and when.
 |---|---|---|
 | actorId | ObjectId (ref User) | required |
 | actorRole | String | role at the time of the action (it can change later) |
-| action | String enum | `<entity>.<what happened>`. Built in P2-T10: `user.role_changed`, `user.status_changed`; P3-T02: `product.created`; P3-T03: `product.deleted`. Planned (each added by its task): `variant.price_changed`, `variant.stock_adjusted`, `coupon.created`, `coupon.changed`, `order.status_changed`, `order.payment_status_changed` |
-| entityType | String enum | the model name: `User` (P2-T10), `Product` (P3-T02); later `Variant`, `Coupon`, `ShippingZone`, `Order` |
+| action | String enum | `<entity>.<what happened>`. Built in P2-T10: `user.role_changed`, `user.status_changed`; P3-T02: `product.created`; P3-T03: `product.deleted`; P3-T04: `variant.created`, `variant.price_changed`. Planned (each added by its task): `variant.stock_adjusted`, `coupon.created`, `coupon.changed`, `order.status_changed`, `order.payment_status_changed` |
+| entityType | String enum | the model name: `User` (P2-T10), `Product` (P3-T02), `Variant` (P3-T04); later `Coupon`, `ShippingZone`, `Order` |
 | entityId | ObjectId | required |
 | before, after | Mixed | old and new values (only the changed fields) |
 | reason | String | optional free text in P2-T10; becomes an enum, required for every stock change, in P3-T05: `initial_stock`, `restock`, `damaged`, `lost`, `correction` (manual) and `order_placed`, `order_cancelled` (automatic, P5) |
@@ -91,7 +91,7 @@ Hiding a product is `isActive: false` (its variants are not touched). DELETE rem
 | Field | Type | Rules |
 |---|---|---|
 | productId | ObjectId (ref Product) | required, immutable |
-| sku | String | required, **unique index**, trimmed and uppercase, `SKU_REGEX` (letters and digits joined by hyphens), at most 40 |
+| sku | String | required, **unique index**, trimmed and uppercase, `SKU_REGEX` (letters and digits joined by hyphens), at most 40, **immutable** (P3-T04: it names the item in audit entries, order snapshots and reports) |
 | size, color | String | optional, normalized to lowercase, never stored as `""` |
 | price | Number | integer in piasters, `> 0` (a sellable SKU with price 0 is almost always a typing mistake); integer checked by a custom validator (Mongoose has none built in) |
 | stock | Number | integer, `min: 0`, default `0` (changed only by inventory adjustments and orders) |
@@ -99,6 +99,8 @@ Hiding a product is `isActive: false` (its variants are not touched). DELETE rem
 | isActive | Boolean | default `true` |
 
 Indexes: `sku` unique; `{ productId, size, color }` **unique** (no two variants of one product with the same size and color). This compound index also serves "all variants of a product" (`productId` is its prefix), so no separate `productId` index is needed. A missing `size` or `color` is indexed as `null`, so a product can have only one variant without a size (MongoDB Manual, Unique Indexes): that is the rule we want.
+
+Variants are added and edited one by one under their product (P3-T04): a new variant writes `variant.created` (initial price), a price change writes `variant.price_changed` (before/after); size, color and `isActive` changes are not audited.
 
 **Purchasable** (used by cart, quote and order): `variant.isActive` **and** its `product.isActive` **and** the product's `category.isActive`. Deactivating a product or category does not touch its variants; the check reads all three. Never copy `isActive` down to the variants, or two flags can disagree.
 

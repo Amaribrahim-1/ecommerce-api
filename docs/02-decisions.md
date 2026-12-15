@@ -197,7 +197,9 @@ src/
     http/                    sendSuccess.js, sendError.js (the API response shape, in one place)
     middlewares/             validation.js
     validators/              objectIdSchema.js, phone.js, paginationSchema.js,
-                             requiredString.js (moved from users in P3-T01)
+                             requiredString.js (moved from users in P3-T01),
+                             optionalText.js, clearableText.js (P3-T04, shared by
+                             catalog and addresses)
     utils/                   buildMergePatchUpdate.js (PATCH body -> $set/$unset, P3-T03)
     email/                   sendEmail.js (the only file that talks to Resend, P2-T07)
     constants/               roles.js, governorates.js (P2-T09)
@@ -221,7 +223,10 @@ src/
                              product.constants.js, product.model.js,
                              variant.constants.js, variant.model.js,
                              product.validation.js, product.service.js,
-                             product.controller.js, product.admin.routes.js (P3-T02)
+                             product.controller.js, product.admin.routes.js (P3-T02);
+                             variant.validation.js, variant.service.js,
+                             variant.controller.js (P3-T04; variant routes stay in
+                             product.admin.routes.js, under /:id/variants)
     ...
 scripts/                     seed and other scripts, outside src
 ```
@@ -527,6 +532,35 @@ Agreed with the learner (the mentor's suggestions, accepted). The learner wrote 
 **Revisit in later tasks**
 - **P4 (cart):** a cart line may point to a deleted variant; the cart treats it as unavailable.
 - **P5 (orders):** cancelling an order puts stock back on its variants, so the delete guard must also refuse while an order that can still be cancelled (`pending`, `accepted`, `packing`) holds one of these variants.
+
+### Variant management (P3-T04)
+Agreed with the learner (the mentor's suggestions, all seven accepted). The learner wrote the first `createVariant`, the create controller and route, and moved the variant schema; at the learner's request the mentor finished `createVariant`, wrote part 2 (`updateVariant`, its schema, controller and route), the shared validators, the `address` refactor, the comments and this section. Sources through Context7: Mongoose docs (`api/model.html` `Model.create()` (array form for options), `Model.findOneAndUpdate()` (`returnDocument` default `'before'`, `session` option); `tutorials/findoneandupdate.html` (`new`/`returnOriginal` deprecated in favour of `returnDocument`); `validation.html` "Update Validators"), MongoDB Manual ("Production Considerations": "In-progress Transactions and Write Conflicts", "In-progress Transactions and Stale Reads"; "Unique Indexes and Schema Validation": the duplicate key lists every key of a compound index, missing ones as `null`), Express docs (`Router()` `mergeParams`, default `false`), Node.js docs ("ECMAScript modules", "Mandatory file extensions").
+
+**Code layout**
+- **`variant.validation.js`, `variant.service.js`, `variant.controller.js`**; the routes stay in `product.admin.routes.js` (`/:id/variants`, `/:id/variants/:variantId`): the URL is under a product, so `:id` reaches them without `mergeParams`, and the router's guard covers them. Rejected: everything in the `product.*` files (`product.service.js` keeps growing, and P3-T05 adds more variant code); a separate `variant.admin.routes.js` mounted at `/admin/products/:id/variants` (needs `Router({ mergeParams: true })`, a second guard, two route files for one URL tree).
+- `createVariantSchema` (one variant) lives in `variant.validation.js`; `product.validation.js` imports it for its `variants` array. The import goes one way only (product -> variant).
+- **`optionalText` and `clearableText` moved to `common/validators/`**: product, variant and address schemas use them, and keeping `optionalText` in `product.validation.js` would have made a circular import with `variant.validation.js`. `optionalText` turns `""` into "not sent" (create); `clearableText` accepts `null` to remove and refuses `""` (PATCH). Both take `{ lowercase }`. The address copies were replaced in their own `refactor:` commit.
+- The `catalog` folder stays flat (prefix per entity). Revisit subfolders at the end of Phase 3 if it grows past ~25-30 files.
+
+**Endpoint: `POST /api/v1/admin/products/:id/variants` (admin, catalog manager)**
+- Body = `createVariantSchema` (`sku`, `size`, `color`, `price`; `stock` -> `400`). `productId` comes from the path only. Stock starts at `0` (schema default); a new variant is active. `201` with `{ variant }`.
+- **A hidden product accepts new variants:** staff can prepare a product hidden and show it when ready; the purchasable rule keeps it unsold. Rejected: `409` (forces showing an unfinished product).
+- Product check outside the transaction with `Product.exists()` (unknown -> `404`). Inside would not help: a read in a transaction can return old data, and only writes to the same document conflict. The P3-T03 "known and accepted" gap (a variant added while its product is deleted) still applies.
+- **Audit: `variant.created` on `Variant`**, `after` = `productId`, `sku`, `price`, in one transaction with the create. So every price in the system has a trace (who set it and when), like `product.created`. Rejected: no entry (the first price of a later variant, and who set it, would be missing from the log).
+- Duplicate SKU -> `409` with the global message. **Duplicate size+color -> `409` "This product already has a variant with the same size and color"**: the compound index's `keyValue` starts with `productId`, so the global handler would name `productId`. `translateDuplicateSizeColor` (in `variant.service.js`, used by create and update, outside the transaction) recognises it by `keyValue.productId`, which only this index has.
+
+**Endpoint: `PATCH /api/v1/admin/products/:id/variants/:variantId` (admin, catalog manager)**
+- **Body (`updateVariantSchema`):** `price`, `size`, `color`, `isActive`, all optional, at least one (`400`). Built from `createVariantSchema.partial().shape` plus overrides, `.refine` last. `stock` -> `400` (kept by `.partial()`).
+- **SKU is immutable:** `sku` in the body -> `400` "SKU cannot be changed; create a new variant and hide this one instead" (`z.never()`), and `immutable: true` in the model (last line of defence, like `slug`). Why: the SKU names the item in audit entries, order snapshots, warehouse labels and reports; a new SKU would split one item's history in two. Rejected: strip silently (`200`, and the staff member thinks it changed); editable SKU.
+- **`size` / `color`: `null` removes (`$unset`), `""` -> `400`** (`clearableText`, same rule as `description`). Removing can collide with another variant of the product -> `409` with the size+color message. Rejected: no removal (a wrong size could only be fixed with a new variant).
+- **Scoped by the parent:** `findOne({ _id: variantId, productId })`. A variant of another product, an unknown variant and an unknown product all give the same `404` "Variant not found". A hidden product can be edited.
+- **Read, update and audit in one transaction.** The update targets the document just read, so if another request changes it in between, our update gets a write conflict and `transaction()` reruns the callback with fresh data: the `before` in the log is always the price really replaced (same protection as `deleteProduct`). `findOneAndUpdate` with `buildMergePatchUpdate(changes)`, `returnDocument: 'after'`, `runValidators: true`, `session`. Rejected: `returnDocument: 'before'` (the response needs the new document); a conditional update on the read price with `409` (the staff member retries for nothing); read then update without protection (two editors at once write a wrong `before`).
+- **Audit: `variant.price_changed` on `Variant`**, `before: { price }`, `after: { price }`, only when `price` is sent **and** differs. The same price, or changes to other fields only, write nothing and answer `200`. Rejected: `409` like role changes (the PATCH may carry other real changes); an entry anyway (noise). Size, color and `isActive` changes are not audited (not money).
+- `200` with `{ variant }` (the document after the update).
+
+**Revisit in later tasks**
+- **P3-T05:** stock adjustments are variant code: they go in `variant.*` (or their own files) under the decision taken there.
+- **P3-T06:** if a denormalized min/max price is kept on the product, `createVariant` and `updateVariant` (price and `isActive`) must update it in the same transaction.
 
 ## Open (the learner decides during `/plan-task`)
 - Transactions versus compensating steps for order creation.

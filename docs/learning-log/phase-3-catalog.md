@@ -239,3 +239,75 @@ The learner did not know how to approach this task at the start. The mentor expl
 - P3-T06/T08: public reads filter on `isActive` of product, category and variant; recheck that a hidden product never appears.
 - P4: a cart line may point to a deleted variant; treat it as unavailable.
 - P5: the delete guard must also refuse while an order that can still be cancelled holds one of the variants (cancel puts stock back).
+
+## 2026-12-15 - P3-T04 Variant management
+
+The mentor explained the task in two parts (add a variant; edit a variant) with seven decisions, all accepted as suggested. The learner wrote the first `createVariant` (transaction and audit included), the create controller and route, moved the variant schema into `variant.validation.js`, and started the update schema; at the learner's request the mentor finished `createVariant`, wrote the whole of part 2, moved the text helpers to `common/validators/`, switched the address schemas to them, and wrote the comments and the docs. In the chat the mentor explained decision 3 with an example, when a check goes inside or outside a transaction, and `return` vs `return await`. Decisions: `docs/02-decisions.md`, "Variant management (P3-T04)".
+
+**The feature in one story**
+- "Air Runner" was created with sizes 42 and 43. A week later a catalog manager adds size 44 (`POST /admin/products/:id/variants`, stock `0`). Later they discount size 44 only (`PATCH /admin/products/:id/variants/:variantId` with `price`), and the log keeps the old price, the new price and who changed it. When size 44 is no longer made, they hide it (`isActive: false`).
+- P3-T05 gives the new variant its first stock; P3-T06/T08 show only active variants to shoppers.
+
+**Concept 1: scoping a query by its parent**
+- A variant is its own document, so `findById(variantId)` would find it even through **another product's** URL (`/products/A/variants/<a variant of B>`). Filtering on both, `{ _id: variantId, productId }`, makes the path a real rule: the variant must belong to that product.
+- Wrong pair, unknown variant, unknown product: one `404` and one message. The answer reveals nothing more (project rule for `404`).
+
+**Concept 2: why the SKU never changes**
+- The SKU is the item's name everywhere outside the variant document: audit entries (`product.created`, `variant.created`), order snapshots, warehouse labels, reports. Change it and one item has two names in its history; a report would count two items.
+- So: `sku` in a PATCH -> `400` with a message that says what to do (new variant, hide the old one), and `immutable: true` in the model as the last line of defence (Mongoose drops any update to it), like `slug`.
+
+**Concept 3: an honest `before` in the audit log**
+- The race: Ahmed reads price 1500; Mona changes it to 1400; Ahmed sets 1350 and logs "1500 -> 1350". The log lies: what was replaced was 1400.
+- The fix (same as `deleteProduct`): read and update **the same document** inside one transaction. If anyone writes to it between our read and our update, our update gets a **write conflict** and `transaction()` reruns the whole callback with fresh data (MongoDB Manual, "In-progress Transactions and Write Conflicts"). The audit entry is in the same transaction, so the change and its entry are saved together or not at all.
+- Only a **real** change is logged: `price` sent and different from the old one. Same price, or only `isActive`/`size`/`color` -> `200`, no entry.
+
+**Concept 4: when a check goes inside or outside a transaction (from the chat)**
+- Rule of thumb: a transaction when **more than one write** must succeed or fail together. One write on one document is atomic by itself.
+- Ask: "if someone changes what I read between my read and my write, does something important break?" No, or rare and accepted -> outside, so the transaction stays short (`createVariant`'s product check). Yes -> inside, **and** the transaction must write to the document it read (`updateVariant`, `deleteProduct`).
+- A read alone inside a transaction does not protect anything: it may return old data, and only writes to the same document conflict (MongoDB Manual, "In-progress Transactions and Stale Reads").
+
+**Concept 5: `return` vs `return await` (from the chat)**
+- `transaction()` returns what its callback returns. The callback's `return` goes to `transaction()`; the outer `return` goes from the service to the controller. Both are needed when the controller needs the value.
+- Inside `try/catch`, `return await` keeps the error inside the `try`, so the `catch` can translate it. A plain `return` leaves the `try` with the promise, and a later failure skips the `catch`.
+
+**Part 1: add a variant, step by step**
+1. `variant.validation.js` -> `createVariantSchema`, moved out of `product.validation.js`, which imports it (learner).
+2. `variant.service.js` -> `createVariant(actor, productId, data)`: `Product.exists` -> `404`, outside; in a transaction `Variant.create([{ ...data, productId }], { session })` and `recordAudit` (`variant.created`); outside, the size+color `11000` turned into a clear `409` (learner, finished by the mentor).
+3. `variant.controller.js` -> `createVariantController` (`201 { variant }`); route `.route('/:id/variants').post(...)` in `product.admin.routes.js` (learner).
+4. `auditLog.constants.js`: `VARIANT_CREATED`, `VARIANT` (learner).
+
+**Part 2: edit a variant, step by step (mentor)**
+1. `common/validators/clearableText.js` (value / `null` removes / `""` refused, optional `lowercase`).
+2. `updateVariantSchema`: `.partial()` of the create schema plus `size`/`color` (`clearableText`), `isActive`, `sku` refused; `.refine` last. `variantParamsSchema` with `id` **and** `variantId`.
+3. `variant.model.js`: `sku` `immutable: true`. `auditLog.constants.js`: `VARIANT_PRICE_CHANGED`.
+4. `updateVariant(actor, productId, variantId, changes)`: in a transaction `findOne({ _id, productId }).session(session)` -> `404`; `findOneAndUpdate({ _id }, buildMergePatchUpdate(changes), { returnDocument: 'after', runValidators: true, session })`; `variant.price_changed` only for a real price change. `translateDuplicateSizeColor` shared with create.
+5. `updateVariantController` (`200 { variant }`); route `.route('/:id/variants/:variantId').patch(...)`.
+
+**Most important review feedback (mistakes made on the way, and why they mattered)**
+- **Returning the function instead of the result** (`return createVariant` inside `createVariant`): the controller would have sent a function. Read the name you return.
+- **The path's `productId` not put on the document**: `Variant.create(data)` without it fails the model's `required` (`400`), and the variant would never be linked to its product.
+- **`entityType` and `entityId` must point to the same document**: `Variant` with the product's id made the entry unreachable by the `Variant` filter, and pointed to no variant at all.
+- **`before`/`after` hold fields, not documents**: the whole product inside `after` would copy title, images and description into a log that is never deleted.
+- **Missing `.js` in ESM imports** (third time, after P3-T01 and P3-T02): `ERR_MODULE_NOT_FOUND`, the server cannot start. ESLint does not catch it.
+- **Importing a name the file does not export** (`optionalText` from `requiredString.js`) and a **circular import** waiting to happen (`product.validation` <-> `variant.validation`): shared helpers go to `common`.
+- **A params schema must list every route param it validates**: `variantParamsSchema` had `variantId` only, so `req.validated.params.id` would have been `undefined`.
+
+**Final review fixes (mentor)**
+- `optionalText` and `clearableText` in `common/validators/`; `address.validation.js` uses them (own `refactor:` commit).
+- One `translateDuplicateSizeColor` for create and update; `Product.exists` instead of `findById` for a yes/no check.
+- Comments on every new file and function; `data-model.md`, the folder structure, this log, the index.
+
+**Verification**
+- Mentor: ESLint and Prettier clean; the app loads (no server, no database); `updateVariantSchema` checked with `safeParse` (`price`, `size: null`, `size: "  "`, `color: " Black "` -> `black`, `sku`, `stock`, `{}`, only unknown keys, `isActive: "false"`, `99.5`); `variantParamsSchema` with a bad `id`; address create/update with `""` and `null`; `sku` immutable in the model; `buildMergePatchUpdate` output (`$set` color and price, `$unset` size). Nothing was run against the database.
+- Learner, still to confirm in Postman:
+  - Part 1: size 44 -> `201`, stock `0`; `stock` in the body -> `400`; an existing SKU (other case, other product) -> `409`; size 42 with the same color again -> `409` with the size-and-color message; unknown product -> `404`; malformed id -> `400`; `401` without a token; `403` for customer and order operator; one `variant.created` entry (`GET /admin/audit-logs?entityType=Variant`).
+  - Part 2: catalog manager changes the price `150000` -> `135000` -> `200` and one `variant.price_changed` entry with before, after and that actor; the same price again -> `200`, no new entry; `isActive: false` only -> `200`, no entry; `sku`, `stock`, `{}` -> `400`; a variant id of another product -> `404`; unknown variant -> `404`; size changed to an existing size+color -> `409`; `size: null` removes it in Atlas; `401`/`403`.
+  - Addresses (refactor, behaviour unchanged): create with `apartment: ""` stores no apartment; PATCH `apartment: null` removes it, `""` -> `400`.
+
+**Concepts learned**
+- Nested resources and scoping a query by its parent; immutable identifiers (SKU) and why history depends on them; honest `before` values (read and write the same document in one transaction, write conflicts and retries); logging only real changes; when a check belongs inside a transaction; stale reads; `return` vs `return await` inside `try/catch`; `Model.exists()`; translating a specific duplicate key by its `keyValue`; shared validators and circular imports; Express `mergeParams` (considered, not used).
+
+**Impact on other tasks**
+- P3-T05: stock adjustments are variant code (`variant.*` or their own files); the variant already has `variant.created` as its first audit entry.
+- P3-T06: if the product keeps a denormalized min/max price, `createVariant` and `updateVariant` must update it in the same transaction.
+- P3-T08: public reads show active variants only; staff see all, with exact stock.
