@@ -196,7 +196,8 @@ src/
     errors/                  AppError.js, globalErrorHandler.js, notFoundHandler.js
     http/                    sendSuccess.js, sendError.js (the API response shape, in one place)
     middlewares/             validation.js
-    validators/              objectIdSchema.js, phone.js
+    validators/              objectIdSchema.js, phone.js, paginationSchema.js,
+                             requiredString.js (moved from users in P3-T01)
     email/                   sendEmail.js (the only file that talks to Resend, P2-T07)
     constants/               roles.js, governorates.js (P2-T09)
   modules/
@@ -211,6 +212,11 @@ src/
                              (recordAudit, the only door for other modules),
                              auditLog.validation.js, auditLog.controller.js,
                              auditLog.admin.routes.js (P2-T10)
+    catalog/                 categories, products and variants (P3). category.constants.js,
+                             category.model.js, slug.service.js (the only file that
+                             imports slugify), category.validation.js, category.service.js,
+                             category.controller.js, category.routes.js (public),
+                             category.admin.routes.js (P3-T01)
     ...
 scripts/                     seed and other scripts, outside src
 ```
@@ -416,6 +422,49 @@ Agreed with the learner (the mentor's suggestions, accepted). At the learner's r
 - `changeUserRole(actor, targetId, role)` and `changeUserStatus(actor, targetId, isActive)` now receive the whole actor (`req.currentUser`) instead of its id, and write one entry after the change: `user.role_changed` with `before.role`/`after.role`, `user.status_changed` with `before.isActive`/`after.isActive`.
 - **The update is conditional on the value that was read** (`updateUserIfUnchanged`: filter `{ _id, <field>: <value read> }`). So the `before` in the log is exactly what was replaced. If another request changed (or deleted) the user in between, nothing matches -> `409` "changed by another request", nothing is written and nothing is logged. This also fixed an old gap: a user deleted between the read and the update used to give `200` with `user: null`.
 - The same-value `409` (P2-T05) keeps "changes" that did not happen out of the log. Self-service profile edits are not audited (P2-T06).
+
+### Categories (P3-T01)
+Agreed with the learner (the mentor's suggestions, accepted). The learner wrote the validation, services, controllers and routes and fixed them after review; at the learner's request the mentor wrote the constants and the model, `updateCategory`'s `$set`/`$unset` split, the update schema fixes, the final review fixes, the comments and this section. Sources through Context7: MongoDB Manual ("Case-Insensitive Indexes", "Collation", `createIndex` "Collation and Index Use", `$unset`, `$set` "Behavior"), Mongoose docs (`production/indexes.md`, `guide.md` collation option, `tutorials/findoneandupdate.md`, `timestamps.md`, `lib/helpers/query/handleImmutable.js`, `lib/query.js`), slugify README and autodocs (v1.6.9), Zod 4 docs (`.safeExtend()`, `util.ts` extend/pick/omit), Express 5 `lib/response.js` (`res.status` validation).
+
+**Module and files**
+- **`catalog` module**, not `categories`: products need the category at almost every step (does it exist, is it active, does it have products), so categories, products and variants live together and never import each other across modules.
+- Public and admin routes are two files (`category.routes.js`, `category.admin.routes.js`), mounted at `/categories` and `/admin/categories`. The admin router sets `authenticate, authorize(ADMIN, CATALOG_MANAGER)` once with `router.use()`. The public router has no guard.
+- **`requiredString` moved to `common/validators/`** (its own commit): a generic helper, and `catalog` must not import `users/user.validation.js` to reuse it.
+
+**Name: unique ignoring case**
+- **Unique index on `name` with a collation** (`CATEGORY_NAME_COLLATION = { locale: 'en', strength: 2 }`, in `category.constants.js`). `strength: 2` ignores case only; `strength: 1` would also treat `é` and `e` as equal. MongoDB itself refuses `men shoes` after `Men Shoes` (no find-then-create race), and the `409` message names the real field. The name is stored as written.
+- Rejected: a second normalized field (`nameKey`, lowercase) with a plain unique index. Simple to query, but two fields must stay in sync on every create and rename, and the `409` would name an internal field.
+- Known: a query uses this index only if it passes the same collation (MongoDB Manual). Nothing queries by name today.
+- Mongoose builds an index once: if its options change, drop the old index (Atlas) or run `syncIndexes`.
+- Zod: name trimmed, 2 to 50 characters, and at least one letter or digit in any language (`/[\p{L}\p{N}]/u`), on create and on rename.
+
+**Slug**
+- **Made by the service** (`createSlug` in `slug.service.js`), never sent by the client (stripped by Zod). Not a model hook: save hooks do not run on update queries (same reasoning as password hashing in P2-T01), and when a slug is made is a business rule.
+- **`slugify(text, { lower: true, strict: true })`.** Without `strict`, characters such as `'`, `(` and `.` stay in the slug (`men's-shoes`). Letters from other alphabets are transliterated (Arabic `ض` -> `dh`); characters slugify does not know are dropped, so the slug can be `""` (for example `鞋子`): the service answers `400` with a message about the name.
+- **Two different names with the same slug** (`Men Shoes` and `Men Shoes!`) -> `409` from the unique slug index. Rejected: a numeric suffix (`men-shoes-2`), which needs a retry loop on `11000`. Revisit for products (P3-T02), whose titles repeat more often.
+- **The slug never changes after creation** (stable URLs: shared links, bookmarks and search results keep working). `immutable: true` in the model: Mongoose silently drops it from any update. Rejected: following the name (every rename breaks old links) and keeping `oldSlugs` with redirects (too much for the MVP). Cost accepted: after a rename the slug may not match the name, and a new category cannot take the old slug (`409`).
+- **Shape:** `SLUG_REGEX` (`^[a-z0-9]+(?:-[a-z0-9]+)*$`), used by the schema `match` (last line of defence) and by the public `:slug` param. The param also has `SLUG_MAX = 100` (higher than the name limit because slugify can turn one character into several; a practical limit, not a documented rule).
+
+**Update: `PATCH /admin/categories/:id`**
+- Body: `name`, `description`, `isActive`, all optional, at least one (`400`, checked after unknown keys are stripped, so `{ "slug": "x" }` is empty too). Schema built from `createCategorySchema.partial().shape` plus the overrides, with `.refine` last (Zod 4 throws if `.extend`/`.pick`/`.omit` change keys of a schema that has refinements).
+- **`description: null` removes it** (JSON Merge Patch, same as P2-T09); `""` -> `400`, so there is one way to remove. On create, an empty description is simply not stored.
+- **`isActive`**: a real boolean only (`"false"` -> `400`); this is how a category is hidden and shown again.
+- **One query:** the service splits the changes into `$set` (values) and `$unset` (nulls) and calls `findByIdAndUpdate` with `returnDocument: 'after'` and `runValidators: true`. A field never appears in both operators (MongoDB refuses that update); `null` is never sent to `$set` (it would be stored); `undefined` is never used (Mongoose drops it, so the field would stay). Empty `$set` / `$unset` are no-ops since MongoDB 5.0. A new object is built instead of deleting keys from `req.validated.body`.
+- Duplicate name -> `409` (index); unknown id -> `404`; malformed id -> `400`. Same value as now -> `200` (no `409`: category edits are not audited, so a repeated PATCH is harmless).
+
+**Delete: `DELETE /admin/categories/:id`**
+- **Hard delete**, for a category made by mistake. Hiding is `PATCH { isActive: false }`, so each endpoint does one thing. P3-T02 adds the guard: a category with products -> `409` (only products reference a category; carts and orders reference variants).
+- Rejected: DELETE as a soft delete (the P3-T02 rule would mean nothing, and DELETE would not do what it says) and "delete if empty, hide otherwise" (one endpoint with two outcomes).
+- **Response: `200` with `data: null`**, the one response shape of the API (JSend uses `data: null` for a delete). A `204` cannot carry a body.
+
+**Public reads (no token)**
+- `GET /categories`: active categories only, paginated (P2-T05 convention), response `{ categories }` + `meta`. **Sorted by name A -> Z with `CATEGORY_NAME_COLLATION`**: without it MongoDB compares bytes and every capital letter comes before every small one (`Zebra` before `apple`). Names are unique under the same collation, so there are no ties and no tie-breaker is needed. Exception to the P2-T05 "newest first" default: that default is for staff lists. Rejected for now: an admin-set `sortOrder` field.
+- `GET /categories/:slug`: filter `{ isActive: true, slug }` in one query; hidden and unknown give the same `404` and message. Malformed slug or longer than `SLUG_MAX` -> `400` before any database work (like a malformed `:id`).
+- **Public fields only** (`.select('name slug description')`, plus `_id`): an allow-list, so a new internal field never reaches shoppers by accident. The same filter and field list are shared constants in the service. Staff responses show the whole document; `__v` is hidden from every response by a `toJSON` transform (as on User).
+- **Known and accepted:** no index serves the active filter plus the name sort, so MongoDB sorts in memory. Fine for a few dozen categories; an index `{ isActive: 1, name: 1 }` with the same collation would serve it if the list ever grows.
+
+**Not done here**
+- Category changes are not audited (the audit log is for money, stock, roles, coupons and order status).
 
 ## Open (the learner decides during `/plan-task`)
 - Transactions versus compensating steps for order creation.

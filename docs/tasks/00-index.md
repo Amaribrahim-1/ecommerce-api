@@ -49,7 +49,7 @@ These apply to every task, so the task files do not repeat them.
 ## Phase 3: Catalog (`phase-3-catalog.md`)
 | | ID | Task | Depends on |
 |---|---|---|---|
-| [ ] | P3-T01 | Categories | P2-T10 |
+| [x] | P3-T01 | Categories | P2-T10 |
 | [ ] | P3-T02 | Product and variant model, create product | P3-T01 |
 | [ ] | P3-T03 | Update and deactivate products | P3-T02 |
 | [ ] | P3-T04 | Variant management | P3-T02 |
