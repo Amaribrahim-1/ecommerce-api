@@ -50,7 +50,7 @@ These apply to every task, so the task files do not repeat them.
 | | ID | Task | Depends on |
 |---|---|---|---|
 | [x] | P3-T01 | Categories | P2-T10 |
-| [ ] | P3-T02 | Product and variant model, create product | P3-T01 |
+| [x] | P3-T02 | Product and variant model, create product | P3-T01 |
 | [ ] | P3-T03 | Update and deactivate products | P3-T02 |
 | [ ] | P3-T04 | Variant management | P3-T02 |
 | [ ] | P3-T05 | Inventory adjustments (including initial stock) | P3-T04 |

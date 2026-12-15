@@ -78,3 +78,92 @@ The first catalog task, after a two-week break. The learner did not know indexes
 - P3-T02: `deleteCategory` gets the "has products -> `409`" check before the delete; products need an active category; product slugs reuse `createSlug` (decide there whether duplicates get `409` or a suffix).
 - P3-T03: renaming a product follows the same stable-slug rule (acceptance criterion "the slug follows the rule you chose in P3-T01").
 - P3-T06: filter products by category **slug**, and only in active categories.
+
+## 2026-12-15 - P3-T02 Product and variant model, create product
+
+The learner had never used a transaction or written to the audit log before this task. The mentor explained it in three parts (models; create product; category delete guard) with nine decisions, all accepted as suggested. At the learner's request the mentor wrote the models, constants and validation schema; the learner wrote the first service, controller and routes and fixed them after two reviews; then, at the learner's request, the mentor wrote the transaction and audit step, part 3, the final review fixes, the comments and the docs, and explained transactions and the audit log in the chat. Decisions: `docs/02-decisions.md`, "Products and variants, create product (P3-T02)".
+
+**The feature in one story**
+- A catalog manager adds the shoe "Air Runner" to "Men Shoes" in sizes 42 and 43. The shoe is one **product**; each size is a **variant** with its own SKU, price and stock. The product is saved with stock `0` everywhere: nobody can buy it until P3-T05 sets the first stock.
+- P3-T03 edits and hides products, P3-T04 adds and edits variants (price changes audited), P3-T05 sets stock, P3-T06 to P3-T08 show products to shoppers.
+
+**Concept 1: product vs variant, and why variants are their own collection (P1-T08)**
+- A unique index compares **different documents**, never the items inside one document's array. If variants were an array inside the product, MongoDB could not refuse a repeated SKU or a repeated size+color inside one product; the code would have to guard it, and two requests at once would slip through.
+- Stock deduction must be one atomic conditional update on one small document (`stock >= n`, P3-T05 and Phase 5).
+- Cart lines, order items and audit entries all point to one `variantId`.
+- Price: creating a product writes to two collections (so a transaction), and the product page needs a second query.
+
+**Concept 2: attributes**
+- Facts shared by every size of the product, shown as a small table on the product page: `[{ name: "Material", value: "Leather" }, { name: "Sole", value: "Rubber" }]`. The shopper reads them; they do not choose from them and they do not change the price. Size and color are different: they tell one variant from another, so they live on the variant.
+
+**Concept 3: rules the database enforces (last line of defence)**
+- `sku` is trimmed and uppercased by the schema **before** validation and saving, so `snk-42` and `SNK-42` collide in a plain unique index (no collation needed, unlike category names).
+- `{ productId, size, color }` unique: a missing field is indexed as `null`, so one product can have only one variant without a size. `""` is a real value, different from missing, so empty strings are never stored.
+- Mongoose `Number` has only `min`/`max`: an integer check needs a custom `validate` (`Number.isInteger`). Money is integer piasters.
+- `ref` only tells `populate()` which model to read. MongoDB does not check that the category exists: the service does.
+
+**Concept 4: a transaction (all or nothing)**
+- The problem: the service writes three things in a row (product, variants, audit entry). Without a transaction, if the second variant has a duplicate SKU, the product (and maybe the first variant) stays in the database: a broken product nobody cleans up.
+- The idea, like a bank transfer: the money leaves one account and arrives in the other, or neither happens. If every write succeeds, MongoDB **commits** (saves them all at once); if one fails, it **aborts** (undoes the earlier ones, as if the request never came). Until the commit, nobody outside the transaction sees the new product.
+- The code: `mongoose.connection.transaction(async (session) => { ... })`. It opens the transaction, gives the callback a `session`, commits if the callback finishes, aborts if it throws (and throws the same error on), and returns what the callback returns.
+- **The `session` is the transaction's pass.** Every write that receives it is inside; a write without it is outside and stays saved even if the rest is undone. Forgetting it in one write is the classic mistake.
+- **Why `Product.create([doc], { session })` uses an array:** `create` reads every extra object as one more document (`create(a, b)` = two products), so Mongoose could not tell `{ session }` from a product. The docs say: to pass options, the first argument must be an array. An array goes in, an array comes out, so `const [product] = ...` takes the one product. The variants are already an array, so the options just follow it, and all of them are kept (`createdVariants`), not only the first.
+- **`ordered: true`:** by default `create` sends several documents at the same moment (in parallel); `ordered: true` saves one, waits, then the next, and stops at the first failure. Inside a transaction they must go one by one, and Mongoose 9 throws if you pass a session with several documents without it.
+- **Why no `Promise.all` inside a transaction:** the session is like one phone call with MongoDB. Two operations at the same moment on the same call are not supported (Mongoose docs: "undefined behaviour"): if one fails and the transaction aborts while the other is still running, nobody knows whether the second was undone. And here the order matters anyway: the variants need `product._id`, the audit entry needs the variant ids.
+- **Why no `catch` inside:** the transaction learns that something went wrong only from an error leaving the callback. Catching it and staying quiet makes the callback "succeed", so the transaction **commits half the work** and the client gets `201`. To do something on an error, catch it **outside** the transaction (it is already aborted there) and throw again, as `createProduct` does to turn a duplicate slug into a clear message.
+- **The callback may run more than once:** Mongoose retries on some temporary errors, so nothing inside may be unsafe to repeat (no email; send it after the transaction).
+- **Who catches the error:** `Variant.create` throws `11000` -> the callback stops -> `transaction()` aborts and rethrows -> `createProduct` rethrows -> the controller's `await` throws -> Express 5 sends the rejected handler to the error middleware -> `globalErrorHandler` turns `11000` into `409` -> `sendError`. Every layer lets it pass; only the global handler answers.
+- Transactions need a replica set (Atlas is one). Reads that change nothing (category check, slug) stay outside, to keep the transaction short.
+- Reusable recipe for the next ones (P3-T05 is a single atomic update, P5-T02 order creation is the next transaction): reads and checks first; then `transaction(async (session) => { ... })`; `{ session }` on every write, `recordAudit` included; one `await` after another; no catch inside; no side effects inside; side effects after the commit.
+
+**Concept 5: the audit log, and how to write to it**
+- A permanent, never-edited record of important changes: **who** (actor id and role), **when**, **what happened** (`action`), **on what** (`entityType` + `entityId`), **values before and after**. Like a shop's camera or ledger: if a price became 15 EGP by mistake, the admin can see who did it and when. Required for money, stock, roles, coupons and order status, not for every edit (category edits are not audited).
+- One door: other modules call `recordAudit(entry, { session })` from `audit/auditLog.service.js` and never touch the model.
+- `before`/`after` hold **only the changed fields**, never a password, a token or a secret. A creation has no `before` (nothing existed): only `after`. A change has both (P3-T04: `before: { price: 150000 }`, `after: { price: 120000 }`).
+- Inside a transaction, pass `{ session }`: the entry is saved or undone together with the change, so the log never holds a change that did not happen (this closes the P2-T10 gap for this operation).
+- Recipe to log something new (next: `variant.price_changed` in P3-T04): (1) add the action to `AUDIT_ACTIONS` as `<entity>.<what happened>`; (2) add the entity type to `AUDIT_ENTITY_TYPES` if new (the model reads its `enum` from there); (3) call `recordAudit` after the change with the actor (`req.currentUser`), the ids and the changed fields. Read it with `GET /api/v1/admin/audit-logs?entityType=Product`.
+
+**Part 1: models, step by step (mentor)**
+1. `slug.constants.js`: `SLUG_REGEX` and `SLUG_MAX` moved from `category.constants.js` (now shared with products); `SLUG_MAX` raised to `200`.
+2. `product.constants.js` and `variant.constants.js`: limits and `SKU_REGEX`, shared by the schemas and Zod.
+3. `product.model.js` (`attributeSchema` with `_id: false`, array count validators like the addresses) and `variant.model.js` (`wholeNumber` validator, compound unique index).
+
+**Part 2: create product, step by step**
+1. `product.validation.js` -> `createProductSchema` (mentor): `arrayOf` and `optionalText` helpers; `z.httpUrl()` for images; `z.int()` for the price; `stock: z.never().optional()`; `.check()` on the variants array for repeats inside the body.
+2. `product.service.js` -> `createProduct(actor, data)` (learner first, then mentor): category `404`/`409`, slug `400`, then the transaction (product, variants, audit), and outside it the duplicate-slug message.
+3. `product.controller.js` (`201 { product, variants }`), `product.admin.routes.js` (guard once), mounted at `/admin/products` (learner).
+4. `auditLog.constants.js`: `PRODUCT_CREATED`, `PRODUCT`.
+
+**Part 3: category delete guard (mentor)**
+- `deleteCategory`: `Product.exists({ categoryId: id })` -> `409` before the delete.
+
+**Most important review feedback (mistakes made on the way, and why they mattered)**
+- **Redeclaring and reassigning a `const`** (`variants` destructured, then `variants = ...` and `const variants = ...` again): a `SyntaxError`, the file could not load. Use one name per meaning (`variants`, `variantsToCreate`, `createdVariants`).
+- **An arrow function that returns an object needs parentheses**: `(variant) => ({ ...variant })`. Without them `{` starts a function body.
+- **Missing `await`** on `Category.findById` (again, as in P3-T01): a Query object is always truthy and has no `isActive`, so every request would have been `409`.
+- **Using a value Zod already stripped**: `slug` came from the body (always `undefined`) instead of the slug just made, so every create would fail with "slug is required".
+- **A typo repeated twice hides itself**: `attribites` in the destructuring and in `create` gave no error; attributes were just never saved.
+- **Missing import** (`Variant`) and **wrong letter case in an import path** (`./Product.model.js`): works on Windows, fails on Linux, and two spellings of one path load the model twice (`OverwriteModelError`).
+- **Missing `.js` in an ESM import** (again, as in P3-T01): `ERR_MODULE_NOT_FOUND`, the server cannot start.
+- **Arguments in the wrong order**: the service takes `(actor, data)`; the controller passed only the body, so `data` was `undefined` (`500`).
+- **Wrapping a returned object again**: `const product = await createProduct(...)` then `{ product }` gave `data.product.product`; destructure `{ product, variants }`.
+- **Double negative in a message**: "Category is not inactive" means it is active.
+
+**Final review fixes (mentor)**
+- A duplicate product slug now answers "A product with a similar title already exists; change the title" (caught outside the transaction and rethrown), instead of "A record with this slug already exists".
+- Clear messages when an item of `variants` or `attributes` is not an object.
+- Leftover first line removed from `product.admin.routes.js`; comments on every new file and function; `data-model.md` and the folder structure updated.
+
+**Verification**
+- Mentor: ESLint and Prettier clean; all routes load; the models checked in memory (`99.5`, `-1`, `SNK 42`, 11 images refused; `snk-42-blk` stored as `SNK-42-BLK`; indexes defined); the schema checked with `safeParse` (valid body, `stock`, repeated SKU in any case, repeated size+color, `""` next to a missing size, bad prices, `mailto:` and `localhost` images, missing fields, `null` items); a `size` sent as `""` is not stored. Nothing was run against the database.
+- Learner, still to confirm in Postman: `201` with two variants at stock `0`; `stock` -> `400`; duplicate SKU on another product -> `409` **and nothing new in Atlas**; repeated size+color, `99.5`, `-1`, bad URL -> `400`; unknown category `404`, hidden `409`; `401`/`403`; one `product.created` entry in `GET /admin/audit-logs?entityType=Product` and none for the failed attempt; delete a category with a product -> `409`, an empty one -> `200`; the indexes on `products` and `variants` in Atlas.
+
+**Concepts learned**
+- Product vs variant (SKU-level stock); embedded array vs separate collection for uniqueness; attributes; normalization before a unique index; missing vs `null` vs `""` in a unique compound index; custom integer validators; `ref` is not a foreign key; transactions (commit, abort, session, retries, no parallel work, no catch inside, catch-and-rethrow outside); `Model.create` array form and `ordered`; the audit log (`recordAudit`, `before`/`after`, inside a transaction); Zod `z.httpUrl()`, `z.int()`, `z.never()`, `.check()`.
+
+**Impact on other tasks**
+- P3-T03: the product slug is immutable (renaming keeps it); a moved product needs an active category; attributes and images use the same limits.
+- P3-T04: new variants start at stock `0`; `stock` in the body is refused the same way; SKU immutability is decided there (the model does not mark it yet); price changes add `variant.price_changed` + `Variant` and pass `before`/`after`.
+- P3-T05: add `initialStockSet` (or the chosen option); stock updates must keep `stock >= n` in the filter (update validators are off).
+- P3-T06/T08: price lives on variants; the public `GET /products/:slug` reuses `SLUG_REGEX`/`SLUG_MAX`.
+- P5-T02: order creation reuses the transaction recipe above.

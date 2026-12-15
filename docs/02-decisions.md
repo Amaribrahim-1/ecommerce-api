@@ -216,7 +216,11 @@ src/
                              category.model.js, slug.service.js (the only file that
                              imports slugify), category.validation.js, category.service.js,
                              category.controller.js, category.routes.js (public),
-                             category.admin.routes.js (P3-T01)
+                             category.admin.routes.js (P3-T01); slug.constants.js,
+                             product.constants.js, product.model.js,
+                             variant.constants.js, variant.model.js,
+                             product.validation.js, product.service.js,
+                             product.controller.js, product.admin.routes.js (P3-T02)
     ...
 scripts/                     seed and other scripts, outside src
 ```
@@ -443,7 +447,7 @@ Agreed with the learner (the mentor's suggestions, accepted). The learner wrote 
 - **`slugify(text, { lower: true, strict: true })`.** Without `strict`, characters such as `'`, `(` and `.` stay in the slug (`men's-shoes`). Letters from other alphabets are transliterated (Arabic `ض` -> `dh`); characters slugify does not know are dropped, so the slug can be `""` (for example `鞋子`): the service answers `400` with a message about the name.
 - **Two different names with the same slug** (`Men Shoes` and `Men Shoes!`) -> `409` from the unique slug index. Rejected: a numeric suffix (`men-shoes-2`), which needs a retry loop on `11000`. Revisit for products (P3-T02), whose titles repeat more often.
 - **The slug never changes after creation** (stable URLs: shared links, bookmarks and search results keep working). `immutable: true` in the model: Mongoose silently drops it from any update. Rejected: following the name (every rename breaks old links) and keeping `oldSlugs` with redirects (too much for the MVP). Cost accepted: after a rename the slug may not match the name, and a new category cannot take the old slug (`409`).
-- **Shape:** `SLUG_REGEX` (`^[a-z0-9]+(?:-[a-z0-9]+)*$`), used by the schema `match` (last line of defence) and by the public `:slug` param. The param also has `SLUG_MAX = 100` (higher than the name limit because slugify can turn one character into several; a practical limit, not a documented rule).
+- **Shape:** `SLUG_REGEX` (`^[a-z0-9]+(?:-[a-z0-9]+)*$`), used by the schema `match` (last line of defence) and by the public `:slug` param. The param also has `SLUG_MAX = 100` (higher than the name limit because slugify can turn one character into several; a practical limit, not a documented rule). Both moved to `slug.constants.js` and `SLUG_MAX` raised to `200` in P3-T02.
 
 **Update: `PATCH /admin/categories/:id`**
 - Body: `name`, `description`, `isActive`, all optional, at least one (`400`, checked after unknown keys are stripped, so `{ "slug": "x" }` is empty too). Schema built from `createCategorySchema.partial().shape` plus the overrides, with `.refine` last (Zod 4 throws if `.extend`/`.pick`/`.omit` change keys of a schema that has refinements).
@@ -465,6 +469,34 @@ Agreed with the learner (the mentor's suggestions, accepted). The learner wrote 
 
 **Not done here**
 - Category changes are not audited (the audit log is for money, stock, roles, coupons and order status).
+
+### Products and variants, create product (P3-T02)
+Agreed with the learner (the mentor's suggestions, accepted). The learner wrote the first version of the service, controller and routes and fixed them after review; at the learner's request the mentor wrote the models, the constants, the validation schema, the transaction and audit step, the category delete guard, the final review fixes, the comments and this section. Sources through Context7: Mongoose docs (`schematypes.md` "Number validators"; `populate.md`; `guide.md` `_id: false`; `transactions.md` "Getting Started" and "Note About Parallelism in Transactions"; `lib/model.js` `Model.create()` (array form for options, `ordered: true` with a session and several documents, Mongoose 9); `types/connection.d.ts` `Connection#transaction()`), MongoDB Manual ("Unique Indexes", "Missing Document Field in a Unique Single-Field Index"; "Unique indexes and schema validation" tutorial for compound indexes), Zod 4 docs (zod.dev/api: `z.httpUrl()`, `z.int()`, `.toUpperCase()`; zod.dev/packages/zod: `.superRefine()` deprecated in favour of `.check()`). Package versions: mongoose 9.12, zod 4.6.
+
+**Models (`product.model.js`, `variant.model.js`)**
+- Variants in their own collection (P1-T08). `initialStockSet` is not added yet: it is decided in P3-T05 (fields come with the task that uses them, P2-T01).
+- **Product:** `title` (2-100), `slug` (unique, `immutable`, `SLUG_REGEX`, at most `SLUG_MAX`), `description` (optional, max 2000), `categoryId` (`ref: 'Category'`, indexed), `images` (URL strings, at most 10, the URL format checked by Zod), `attributes`, `isActive`, timestamps. Limits in `product.constants.js`, shared with Zod.
+- **Attributes: an array of `{ name, value }`** (both strings, no `_id`, at most 20): facts shared by every variant ("Material": "Leather"), shown on the product page. Size and color are not attributes: they belong to each variant. Rejected: a free object/Map (the staff would invent the keys, harder to validate) and postponing (the task lists attributes in the body, and P3-T03 edits them).
+- **Variant:** `productId` (`ref: 'Product'`, `immutable`: a variant never moves), `sku`, `size`, `color`, `price`, `stock`, `isActive`, timestamps.
+- **SKU shape: `SKU_REGEX` (`^[A-Z0-9]+(?:-[A-Z0-9]+)*$`), at most 40**, trimmed and uppercased before validation (schema setter and Zod), unique index. One shape, so `SNK 42`, `SNK_42` and `SNK-42` cannot be three SKUs for one item; uppercase storage makes the plain unique index case-insensitive (no collation needed). Rejected: any text after trim and uppercase.
+- `size` and `color`: optional, trimmed, lowercase (so `Black` = `black`). `""` is never stored: the unique index treats a missing field as `null` but `""` as a value, so the two would count as different sizes.
+- **Integers:** Mongoose `Number` has only `min`/`max`, no integer check, so `price` and `stock` have a `Number.isInteger` validator. `price >= 1`; `stock >= 0`, default `0`.
+- **Indexes:** product `slug` unique, `categoryId`; variant `sku` unique, `{ productId, size, color }` unique (also serves "all variants of a product"; a product can have only one variant without a size, since a missing field is indexed as `null`).
+- **Slug rules shared:** `SLUG_REGEX` and `SLUG_MAX` moved from `category.constants.js` to `slug.constants.js`, next to `slug.service.js`, so products do not import category files. `SLUG_MAX` raised from `100` to `200` (twice the longest title) so a stored product slug can always be fetched by `GET /products/:slug` (P3-T08).
+
+**Endpoint: `POST /api/v1/admin/products` (admin, catalog manager, `product.admin.routes.js`)**
+- Guard set once with `router.use()`, as for categories. Response `201` with `{ product, variants }`.
+- **Validation (`createProductSchema`):** `title` (trimmed, a letter or digit required, like category names), `description` (optional; empty -> not stored), `categoryId` (ObjectId), `images` (`z.httpUrl()`: `http`/`https` with a real domain only; `z.url()` also accepts `mailto:` and `javascript:`), `attributes`, `variants` (1 to `PRODUCT_VARIANTS_MAX` = 50). Per variant: `sku` (trim, uppercase, then regex), `size`/`color` (empty -> not sent), `price` (`z.int()`, `>= 1`: `99.5` and `"100"` -> `400`).
+- **`stock` in a variant -> `400`** with "Stock cannot be set here; use an inventory adjustment" (`z.never().optional()`): `z.object` would silently strip it and the staff would think the stock was set. Rejected: `.strict()` on the variant (generic "Unrecognized key" message, and it departs from the strip rule of P1-T06).
+- **The same SKU or the same size+color twice in one body -> `400`** (`.check()` on the array, the issue path points at the repeated variant, for example `variants.1.sku`), before any database work. The unique indexes stay the guard against existing SKUs (`409`). Rejected: leaving it to the index (a generic message for an input mistake).
+- **Category:** unknown -> `404` "Category not found"; inactive -> `409` (exists, wrong state; staff are trusted to know it is hidden). Checked by the service: MongoDB does not check a `ref`.
+- **Duplicate product slug -> `409`**, same rule as categories (no numeric suffix: inside a transaction a `11000` aborts everything, so a retry would have to rerun the whole transaction). The service turns this one into "A product with a similar title already exists; change the title", because the staff never send a slug. A duplicate SKU keeps the global message ("A record with this sku already exists.").
+- **One transaction** (`mongoose.connection.transaction()`) for the product, the variants and the audit entry: all saved or none. Without it a duplicate SKU on the second variant left a product without (some of) its variants. The category check and the slug stay outside (reads only). Rules: every write gets `{ session }`; one write after another (no `Promise.all`: parallel operations on one session are not supported); no `catch` inside the callback (the thrown error aborts the transaction; catching it would commit half the work); the callback may run again on a retryable error, so it has no side effects. `Product.create([doc], { session })` (array form for options); `Variant.create(docs, { session, ordered: true })` (required by Mongoose 9). Rejected: compensating deletes (a crash in between leaves garbage) and checking SKUs first (check-then-act race). Atlas is a replica set, so transactions are available.
+- **Audit: one entry `product.created` on `Product`**, `after` = `title`, `categoryId`, `variants: [{ variantId, sku, price }]`, no `before` (the product did not exist), written in the same transaction. A variant's price history stays complete: its first `variant.price_changed` (P3-T04) holds the initial price as `before`. Rejected: one `variant.created` entry per variant. This closes the P2-T10 gap (change saved, audit failed) for this operation.
+
+**Category delete guard (`deleteCategory`)**
+- A category with at least one product -> `409` "Category still has products; hide it instead (isActive: false)". `Product.exists({ categoryId })` (stops at the first match, served by the `categoryId` index), before the delete.
+- **Known and accepted:** check-then-act between staff actions: a category deleted between `createProduct`'s category check and its transaction, or a product created while the category is being deleted, can leave a product pointing to a missing category. Staff only, rare; revisit if it ever happens.
 
 ## Open (the learner decides during `/plan-task`)
 - Transactions versus compensating steps for order creation.
