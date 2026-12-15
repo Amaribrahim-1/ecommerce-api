@@ -297,6 +297,10 @@ The mentor explained the task in two parts (add a variant; edit a variant) with 
 - One `translateDuplicateSizeColor` for create and update; `Product.exists` instead of `findById` for a yes/no check.
 - Comments on every new file and function; `data-model.md`, the folder structure, this log, the index.
 
+**Second review (after the commits): "Ready"**
+- Rechecked every acceptance criterion against the code, the edge cases (`price: null` and `isActive: null` -> `400`, so a required field can never be `$unset`; a variant deleted between the read and the update -> write conflict, retry, `404`), and `Connection#transaction()` (Mongoose docs, `docs/transactions.md` and `types/connection.d.ts`, Mongoose 9: it commits, aborts on a throw and retries on transient errors). No code change needed.
+- Two comments had gone stale and were updated: `buildMergePatchUpdate` now names variants as a current user, and `auditLog.constants.js` points to the next action (`variant.stock_adjusted`, P3-T05).
+
 **Verification**
 - Mentor: ESLint and Prettier clean; the app loads (no server, no database); `updateVariantSchema` checked with `safeParse` (`price`, `size: null`, `size: "  "`, `color: " Black "` -> `black`, `sku`, `stock`, `{}`, only unknown keys, `isActive: "false"`, `99.5`); `variantParamsSchema` with a bad `id`; address create/update with `""` and `null`; `sku` immutable in the model; `buildMergePatchUpdate` output (`$set` color and price, `$unset` size). Nothing was run against the database.
 - Learner, still to confirm in Postman:
