@@ -1,6 +1,7 @@
 import { AppError } from '../../common/errors/AppError.js';
 import { CATEGORY_NAME_COLLATION } from './category.constants.js';
 import { Category } from './category.model.js';
+import { Product } from './product.model.js';
 import { createSlug } from './slug.service.js';
 
 // Public reads see active categories only, and only the fields a shopper
@@ -66,9 +67,18 @@ export const updateCategory = async (id, changes) => {
 };
 
 // DELETE removes the category for good (a category made by mistake). Hiding is
-// PATCH { isActive: false }. P3-T02 adds a check here, before the delete: a
-// category that has products -> 409.
+// PATCH { isActive: false }. A category that still has products -> 409, so no
+// product is left pointing to a missing category. Product.exists stops at the
+// first match and is served by the categoryId index.
 export const deleteCategory = async (id) => {
+  const hasProducts = await Product.exists({ categoryId: id });
+  if (hasProducts) {
+    throw new AppError(
+      'Category still has products; hide it instead (isActive: false)',
+      409,
+    );
+  }
+
   const category = await Category.findByIdAndDelete(id);
   if (!category) throw new AppError('Category not found', 404);
 };
