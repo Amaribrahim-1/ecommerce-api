@@ -1,4 +1,8 @@
-import { createProduct } from './product.service.js';
+import {
+  createProduct,
+  updateProduct,
+  deleteProduct,
+} from './product.service.js';
 import { sendSuccess } from '../../common/http/sendSuccess.js';
 
 // HTTP in and out only: read the validated request, call the service, send
@@ -12,4 +16,20 @@ export const createProductController = async (req, res) => {
     req.validated.body,
   );
   sendSuccess(res, 201, { product, variants });
+};
+
+export const updateProductController = async (req, res) => {
+  const updatedProduct = await updateProduct(
+    req.validated.params.id,
+    req.validated.body,
+  );
+
+  sendSuccess(res, 200, { product: updatedProduct });
+};
+
+// Nothing is left to return: 200 with data null, like the category delete.
+// The actor comes first, as in createProduct.
+export const deleteProductController = async (req, res) => {
+  await deleteProduct(req.currentUser, req.validated.params.id);
+  sendSuccess(res, 200, null);
 };

@@ -11,6 +11,7 @@ export const AUDIT_ACTIONS = Object.freeze({
   USER_ROLE_CHANGED: 'user.role_changed',
   USER_STATUS_CHANGED: 'user.status_changed',
   PRODUCT_CREATED: 'product.created',
+  PRODUCT_DELETED: 'product.deleted',
 });
 
 // The model name of the changed document. entityType + entityId together point

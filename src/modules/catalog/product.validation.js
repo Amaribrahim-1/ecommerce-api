@@ -191,3 +191,44 @@ export const createProductSchema = z.object({
     .optional(),
   variants: variantsSchema,
 });
+
+// PATCH /admin/products/:id. Every field of the create schema becomes
+// optional (.partial() keeps its rules), plus these overrides:
+// - description: a new value changes it, null removes it (JSON Merge Patch,
+//   same rule as the category PATCH); "" is refused, so there is only one way
+//   to remove it.
+// - images, attributes: the array sent replaces the stored one as a whole
+//   ([] empties it; null is refused by arrayOf). One meaning only, and the
+//   count limits still apply (Zod here, the schema validators through $set).
+// - isActive: hide (false) or show again (true). A real boolean only: "false"
+//   as a string is refused, never coerced (it would become true).
+// - variants: refused, not stripped, same reason as stock on create: the staff
+//   member would get 200 and think the variants (or their prices) changed.
+//   Variants have their own endpoints (P3-T04), where price changes are
+//   audited.
+// The slug is not accepted: it never changes after creation (stripped here,
+// immutable in the model). createProductSchema has no refinement of its own,
+// so .partial() is safe; the .refine below comes last.
+export const updateProductSchema = z
+  .object({
+    ...createProductSchema.partial().shape,
+    description: requiredString('Description')
+      .trim()
+      .min(1, { error: 'Description cannot be empty; send null to remove it' })
+      .max(PRODUCT_DESCRIPTION_MAX, {
+        error: `Description must be at most ${PRODUCT_DESCRIPTION_MAX} characters long`,
+      })
+      .nullable()
+      .optional(),
+    isActive: z.boolean({ error: 'isActive must be true or false' }).optional(),
+    variants: z
+      .never({
+        error: 'Variants cannot be changed here; use the variant endpoints',
+      })
+      .optional(),
+  })
+  // Checked after unknown keys are stripped, so { "slug": "x" } is empty too.
+  // null counts as a change (remove the description).
+  .refine((data) => Object.values(data).some((value) => value !== undefined), {
+    error: 'Provide at least one field to update',
+  });
