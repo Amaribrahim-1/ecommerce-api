@@ -15,14 +15,5 @@ export const CATEGORY_NAME_COLLATION = Object.freeze({
   strength: 2,
 });
 
-// The shape of a slug: lowercase letters and digits, words joined by single
-// hyphens, no hyphen at either end ("men-shoes", "size-42"). The server makes
-// slugs itself; the schema uses this as the last line of defence, and the
-// public "get by slug" route can reuse it to reject a malformed slug early.
-export const SLUG_REGEX = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
-
-// Longest slug accepted in a URL. Higher than CATEGORY_NAME_MAX because
-// slugify can turn one character into several ("&" -> "and", "ض" -> "dh").
-// A practical limit, not a documented rule: it only stops useless long values
-// before they reach the database.
-export const SLUG_MAX = 100;
+// The slug rules (SLUG_REGEX, SLUG_MAX) are shared with products, so they live
+// in slug.constants.js.

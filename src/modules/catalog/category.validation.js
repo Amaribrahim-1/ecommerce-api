@@ -3,9 +3,8 @@ import {
   CATEGORY_DESCRIPTION_MAX,
   CATEGORY_NAME_MAX,
   CATEGORY_NAME_MIN,
-  SLUG_MAX,
-  SLUG_REGEX,
 } from './category.constants.js';
+import { SLUG_MAX, SLUG_REGEX } from './slug.constants.js';
 import { paginationSchema } from '../../common/validators/paginationSchema.js';
 import { requiredString } from '../../common/validators/requiredString.js';
 

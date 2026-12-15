@@ -4,8 +4,8 @@ import {
   CATEGORY_NAME_COLLATION,
   CATEGORY_NAME_MAX,
   CATEGORY_NAME_MIN,
-  SLUG_REGEX,
 } from './category.constants.js';
+import { SLUG_REGEX } from './slug.constants.js';
 
 // A section of the store ("Men Shoes"). Products point to their category
 // (P3-T02); a category does not list its products. No subcategories in the MVP
