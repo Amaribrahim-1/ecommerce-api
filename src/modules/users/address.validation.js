@@ -11,6 +11,8 @@ import {
   NAME_MIN,
 } from './user.constants.js';
 import { phoneSchema } from './user.validation.js';
+import { clearableText } from '../../common/validators/clearableText.js';
+import { optionalText } from '../../common/validators/optionalText.js';
 import { requiredString } from '../../common/validators/requiredString.js';
 import { objectIdSchema } from '../../common/validators/objectIdSchema.js';
 
@@ -24,15 +26,6 @@ const requiredText = (label, max) =>
     .trim()
     .min(1, { error: `${label} cannot be empty` })
     .max(max, { error: `${label} must be at most ${max} characters long` });
-
-// An optional text field. An empty value ("" or only spaces) is turned into
-// undefined, so the address has no field at all instead of storing "".
-const optionalText = (label, max) =>
-  requiredString(label)
-    .trim()
-    .max(max, { error: `${label} must be at most ${max} characters long` })
-    .transform((value) => (value === '' ? undefined : value))
-    .optional();
 
 // POST /users/me/addresses. No isDefault: the first address becomes the
 // default in the service, and changing the default is done with PATCH
@@ -57,20 +50,10 @@ export const createAddressSchema = z.object({
   city: requiredText('City', ADDRESS_CITY_MAX),
   street: requiredText('Street', ADDRESS_STREET_MAX),
   building: requiredText('Building', ADDRESS_BUILDING_MAX),
+  // Optional: "" (or only spaces) becomes "not sent", so "" is never stored.
   apartment: optionalText('Apartment', ADDRESS_APARTMENT_MAX),
   notes: optionalText('Notes', ADDRESS_NOTES_MAX),
 });
-
-// An optional text field in PATCH: a new value changes it, null removes it
-// (JSON Merge Patch, RFC 7396: null means "remove this field"), and leaving
-// the key out keeps it. "" is refused, so there is only one way to remove.
-const clearableText = (label, max) =>
-  requiredString(label)
-    .trim()
-    .min(1, { error: `${label} cannot be empty; send null to remove it` })
-    .max(max, { error: `${label} must be at most ${max} characters long` })
-    .nullable()
-    .optional();
 
 // PATCH /users/me/addresses/:addressId. Every field is optional (.partial()
 // reuses the create rules), with two changes:
