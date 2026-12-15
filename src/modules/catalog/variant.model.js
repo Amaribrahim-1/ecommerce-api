@@ -1,0 +1,104 @@
+import mongoose from 'mongoose';
+import {
+  SKU_MAX,
+  SKU_REGEX,
+  VARIANT_COLOR_MAX,
+  VARIANT_SIZE_MAX,
+} from './variant.constants.js';
+
+// Mongoose Number has only min and max validators, no "whole number" check
+// (Mongoose docs, schematypes.md, "Number validators"), so 99.5 would pass
+// without this. Money is integer piasters and stock is a count of units.
+const wholeNumber = (field) => ({
+  validator: Number.isInteger,
+  message: `${field} must be a whole number`,
+});
+
+// One sellable size/color of a product, with its own SKU, price and stock
+// (EC-02). Its own collection, not embedded in Product (decided in P1-T08):
+// - a unique index compares different documents, never the items of one
+//   document's array, so only separate documents let MongoDB itself refuse a
+//   duplicate SKU or a duplicate size+color;
+// - a stock change is one atomic conditional update on one small document;
+// - cart lines, order items and audit entries point to one variantId.
+const variantSchema = new mongoose.Schema(
+  {
+    // A variant never moves to another product.
+    productId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Product',
+      required: true,
+      immutable: true,
+    },
+    // Unique across all products. trim and uppercase run before validation
+    // and before saving, so "snk-42" and "SNK-42" collide in the plain unique
+    // index (no collation needed, unlike category names).
+    sku: {
+      type: String,
+      required: true,
+      unique: true,
+      trim: true,
+      uppercase: true,
+      maxlength: SKU_MAX,
+      match: [SKU_REGEX, 'SKU must be letters and digits joined by hyphens'],
+    },
+    // Both optional (a product with a single variant may have neither).
+    // Lowercase so "Black" and "black" are the same color.
+    size: {
+      type: String,
+      trim: true,
+      lowercase: true,
+      maxlength: VARIANT_SIZE_MAX,
+    },
+    color: {
+      type: String,
+      trim: true,
+      lowercase: true,
+      maxlength: VARIANT_COLOR_MAX,
+    },
+    // Integer piasters (EGP x 100), never a float. Above zero: a sellable SKU
+    // with price 0 is almost always a typing mistake.
+    price: {
+      type: Number,
+      required: true,
+      min: [1, 'Price must be greater than 0'],
+      validate: wholeNumber('Price'),
+    },
+    // Set to 0 by this default on creation; it changes only through inventory
+    // adjustments (P3-T05) and orders (Phase 5), never from a create or edit
+    // body. min: 0 guards save() and create(); update queries skip validators
+    // by default, so stock updates must keep "stock >= n" in their filter.
+    stock: {
+      type: Number,
+      default: 0,
+      min: [0, 'Stock cannot be negative'],
+      validate: wholeNumber('Stock'),
+    },
+    // A hidden variant cannot be bought, even if its product is active.
+    isActive: {
+      type: Boolean,
+      default: true,
+    },
+  },
+  {
+    timestamps: true,
+    // __v hidden from responses, like on the other models.
+    toJSON: {
+      transform: (doc, ret) => {
+        delete ret.__v;
+        return ret;
+      },
+    },
+  },
+);
+
+// No two variants of one product with the same size and color. A missing size
+// or color is stored in the index as null (MongoDB Manual, "Unique Indexes",
+// "Missing Document Field"), so a product can have only one variant without a
+// size: the rule we want. "" is not the same as missing, so the edge must
+// never store "" (P3-T02, part 2).
+// productId is the first key, so this index also serves "all variants of a
+// product"; no separate productId index is needed.
+variantSchema.index({ productId: 1, size: 1, color: 1 }, { unique: true });
+
+export const Variant = mongoose.model('Variant', variantSchema);
