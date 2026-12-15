@@ -1,10 +1,10 @@
 import { z } from 'zod';
+import { requiredString } from '../../common/validators/requiredString.js';
 import {
   emailSchema,
   nameSchema,
   passwordSchema,
   phoneSchema,
-  requiredString,
 } from '../users/user.validation.js';
 // Unknown keys (for example "role") are stripped by z.object, so the handler
 // never sees them. The service still sets the role itself.

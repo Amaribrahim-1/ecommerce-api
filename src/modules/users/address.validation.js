@@ -10,7 +10,8 @@ import {
   NAME_MAX,
   NAME_MIN,
 } from './user.constants.js';
-import { phoneSchema, requiredString } from './user.validation.js';
+import { phoneSchema } from './user.validation.js';
+import { requiredString } from '../../common/validators/requiredString.js';
 import { objectIdSchema } from '../../common/validators/objectIdSchema.js';
 
 // Delivery addresses (P2-T09). The limits come from user.constants.js, which

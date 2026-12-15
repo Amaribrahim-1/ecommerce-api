@@ -3,6 +3,7 @@ import { EGYPT_PHONE_REGEX } from '../../common/validators/phone.js';
 import { NAME_MAX, NAME_MIN } from './user.constants.js';
 import { ROLES, STAFF_ROLES } from '../../common/constants/roles.js';
 import { paginationSchema } from '../../common/validators/paginationSchema.js';
+import { requiredString } from '../../common/validators/requiredString.js';
 
 // The rules for User fields live in the users module, which owns the User
 // entity. auth (register, login) and scripts/seed-admin.js import them from
@@ -19,16 +20,6 @@ const PASSWORD_MAX = 64;
 // bcrypt hashes only the first 72 bytes and silently ignores the rest.
 // Counted in bytes, not characters: an Arabic letter is 2 bytes in UTF-8.
 const BCRYPT_MAX_BYTES = 72;
-
-// A string field with a clear message when it is missing or not a string,
-// instead of Zod's default "Invalid input: expected string, received undefined".
-export const requiredString = (label) =>
-  z.string({
-    error: (issue) =>
-      issue.input === undefined
-        ? `${label} is required`
-        : `${label} must be a string`,
-  });
 
 // The field schemas are exported for scripts/seed-admin.js, so the first admin
 // follows the same rules as a registered user.
