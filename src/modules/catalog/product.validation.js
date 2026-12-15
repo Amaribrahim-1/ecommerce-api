@@ -1,4 +1,7 @@
 import { z } from 'zod';
+import { objectIdSchema } from '../../common/validators/objectIdSchema.js';
+import { optionalText } from '../../common/validators/optionalText.js';
+import { requiredString } from '../../common/validators/requiredString.js';
 import {
   PRODUCT_ATTRIBUTES_MAX,
   PRODUCT_ATTRIBUTE_NAME_MAX,
@@ -10,14 +13,7 @@ import {
   PRODUCT_TITLE_MIN,
   PRODUCT_VARIANTS_MAX,
 } from './product.constants.js';
-import {
-  SKU_MAX,
-  SKU_REGEX,
-  VARIANT_COLOR_MAX,
-  VARIANT_SIZE_MAX,
-} from './variant.constants.js';
-import { objectIdSchema } from '../../common/validators/objectIdSchema.js';
-import { requiredString } from '../../common/validators/requiredString.js';
+import { createVariantSchema } from './variant.validation.js';
 
 // Product and variant rules at the edge. The limits come from the constants
 // files, which the Product and Variant schemas read too, so the two never
@@ -32,19 +28,6 @@ const arrayOf = (label, itemSchema) =>
         ? `${label} is required`
         : `${label} must be an array`,
   });
-
-// Optional free text: trimmed, then "" (or only spaces) becomes "not sent".
-// Nothing empty is ever stored. This matters most for size and color: the
-// unique { productId, size, color } index treats a missing value as null but
-// "" as a real value, so "" and missing would count as two different sizes.
-const optionalText = (label, max, { lowercase = false } = {}) => {
-  let text = requiredString(label).trim();
-  if (lowercase) text = text.toLowerCase();
-  return text
-    .max(max, { error: `${label} must be at most ${max} characters long` })
-    .optional()
-    .transform((value) => (value === '' ? undefined : value));
-};
 
 // Trimmed first, so "   " fails the minimum. At least one letter or digit in
 // any language, so the title can become a slug (same rule as category names).
@@ -89,45 +72,6 @@ const attributeSchema = z.object(
   { error: 'Each attribute must be an object with a name and a value' },
 );
 
-// One sellable size/color.
-const variantSchema = z.object(
-  {
-    // Uppercased before the regex, because SKU_REGEX is written in uppercase
-    // (the Variant schema does the same: its uppercase setter runs first).
-    sku: requiredString('SKU')
-      .trim()
-      .toUpperCase()
-      .max(SKU_MAX, { error: `SKU must be at most ${SKU_MAX} characters long` })
-      .regex(SKU_REGEX, {
-        error:
-          'SKU must be letters and digits joined by hyphens, like SNK-42-BLK',
-      }),
-    // Lowercase, like the Variant schema, so "Black" and "black" are one color.
-    size: optionalText('Size', VARIANT_SIZE_MAX, { lowercase: true }),
-    color: optionalText('Color', VARIANT_COLOR_MAX, { lowercase: true }),
-    // Integer piasters (EGP x 100). z.int() refuses 99.5 and "100" (no
-    // coercion: JSON has a number type). Above zero, like the schema.
-    price: z
-      .int({
-        error: (issue) =>
-          issue.input === undefined
-            ? 'Price is required'
-            : 'Price must be a whole number of piasters',
-      })
-      .min(1, { error: 'Price must be greater than 0' }),
-    // Refused, not stripped: z.object would silently drop an unknown key, and
-    // the staff member would think the stock was set. The first stock comes only
-    // from an inventory adjustment with reason initial_stock (P3-T05).
-    // z.never() accepts no value at all; .optional() lets the key be absent.
-    stock: z
-      .never({
-        error: 'Stock cannot be set here; use an inventory adjustment',
-      })
-      .optional(),
-  },
-  { error: 'Each variant must be an object' },
-);
-
 // The same SKU or the same size+color twice in one request is an input
 // mistake, so it is a 400 here, before any database work, with the path of
 // the repeated variant (for example variants.1.sku). The unique indexes stay
@@ -135,7 +79,7 @@ const variantSchema = z.object(
 // .check() is the Zod 4 replacement for .superRefine(). Zod skips it when an
 // item already failed (for example a null variant), so ctx.value holds
 // parsed variants only.
-const variantsSchema = arrayOf('Variants', variantSchema)
+const variantsSchema = arrayOf('Variants', createVariantSchema)
   .min(1, { error: 'A product needs at least one variant' })
   .max(PRODUCT_VARIANTS_MAX, {
     error: `A product can be created with at most ${PRODUCT_VARIANTS_MAX} variants`,

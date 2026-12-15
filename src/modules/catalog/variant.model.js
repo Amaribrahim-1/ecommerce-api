@@ -33,10 +33,14 @@ const variantSchema = new mongoose.Schema(
     // Unique across all products. trim and uppercase run before validation
     // and before saving, so "snk-42" and "SNK-42" collide in the plain unique
     // index (no collation needed, unlike category names).
+    // Immutable (P3-T04): the SKU names the item in audit entries, order
+    // snapshots and reports, so it never changes; Mongoose drops any update
+    // to it. The PATCH schema refuses it with a clear message first.
     sku: {
       type: String,
       required: true,
       unique: true,
+      immutable: true,
       trim: true,
       uppercase: true,
       maxlength: SKU_MAX,

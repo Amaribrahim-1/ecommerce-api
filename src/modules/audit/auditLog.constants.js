@@ -12,6 +12,8 @@ export const AUDIT_ACTIONS = Object.freeze({
   USER_STATUS_CHANGED: 'user.status_changed',
   PRODUCT_CREATED: 'product.created',
   PRODUCT_DELETED: 'product.deleted',
+  VARIANT_CREATED: 'variant.created',
+  VARIANT_PRICE_CHANGED: 'variant.price_changed',
 });
 
 // The model name of the changed document. entityType + entityId together point
@@ -19,4 +21,5 @@ export const AUDIT_ACTIONS = Object.freeze({
 export const AUDIT_ENTITY_TYPES = Object.freeze({
   USER: 'User',
   PRODUCT: 'Product',
+  VARIANT: 'Variant',
 });
