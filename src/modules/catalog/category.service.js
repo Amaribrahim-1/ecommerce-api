@@ -1,4 +1,5 @@
 import { AppError } from '../../common/errors/AppError.js';
+import { buildMergePatchUpdate } from '../../common/utils/buildMergePatchUpdate.js';
 import { CATEGORY_NAME_COLLATION } from './category.constants.js';
 import { Category } from './category.model.js';
 import { Product } from './product.model.js';
@@ -38,27 +39,12 @@ export const createCategory = async ({ name, description }) => {
 // updateCategorySchema). The slug never changes (decision: stable URLs), and
 // the model marks it immutable as well.
 export const updateCategory = async (id, changes) => {
-  // Split the changes into two update operators. A value sets the field; null
-  // removes it (JSON Merge Patch). A field must never appear in both: MongoDB
-  // refuses an update where $set and $unset touch the same path.
-  // null is never sent as a value to $set, or MongoDB would store null instead
-  // of removing the field. undefined cannot be used either: Mongoose drops
-  // undefined keys from updates, so the field would stay.
-  // A new object is built instead of deleting keys from `changes`, which is
-  // req.validated.body itself.
-  const fieldsToSet = {};
-  const fieldsToUnset = {};
-  for (const [field, value] of Object.entries(changes)) {
-    if (value === null) fieldsToUnset[field] = '';
-    else fieldsToSet[field] = value;
-  }
-
-  // An empty $set or $unset is a no-op since MongoDB 5.0, not an error.
+  // A value sets the field, null removes it (description), in one update.
   // A duplicate name (any case) is refused by the unique collation index
   // (11000 -> 409 in the error handler).
   const category = await Category.findByIdAndUpdate(
     id,
-    { $set: fieldsToSet, $unset: fieldsToUnset },
+    buildMergePatchUpdate(changes),
     { returnDocument: 'after', runValidators: true },
   );
   if (!category) throw new AppError('Category not found', 404);
