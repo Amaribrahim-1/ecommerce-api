@@ -198,6 +198,7 @@ src/
     middlewares/             validation.js
     validators/              objectIdSchema.js, phone.js, paginationSchema.js,
                              requiredString.js (moved from users in P3-T01)
+    utils/                   buildMergePatchUpdate.js (PATCH body -> $set/$unset, P3-T03)
     email/                   sendEmail.js (the only file that talks to Resend, P2-T07)
     constants/               roles.js, governorates.js (P2-T09)
   modules/
@@ -497,6 +498,35 @@ Agreed with the learner (the mentor's suggestions, accepted). The learner wrote 
 **Category delete guard (`deleteCategory`)**
 - A category with at least one product -> `409` "Category still has products; hide it instead (isActive: false)". `Product.exists({ categoryId })` (stops at the first match, served by the `categoryId` index), before the delete.
 - **Known and accepted:** check-then-act between staff actions: a category deleted between `createProduct`'s category check and its transaction, or a product created while the category is being deleted, can leave a product pointing to a missing category. Staff only, rare; revisit if it ever happens.
+
+### Update and delete products (P3-T03)
+Agreed with the learner (the mentor's suggestions, accepted). The learner wrote the routes, controllers and the first `updateProduct`/`deleteProduct`; at the learner's request the mentor wrote `updateProductSchema`, rewrote `deleteProduct`, added `ensureActiveCategory` and `buildMergePatchUpdate`, wrote the comments and this section. Sources through Context7: Mongoose docs (`validation.html` "Update Validators" and "Update Validators Only Run For Some Operations"; `guide.html` "option: strictQuery" (default `false` since Mongoose 7); `api/mongoose.html` `omitUndefined()` (a filter value `undefined` is treated as `null`); `api/model.html` `findOneAndDelete`; `transactions.html` and `api/connection.html` `Connection#transaction()` (retries on retriable errors)), Zod 4 docs (zod.dev/api: `.partial()`, `.omit()`, `.refine()` and `when`, `.safeExtend()`), MongoDB Manual ("Production Considerations": "In-progress Transactions and Write Conflicts").
+
+**Endpoint: `PATCH /api/v1/admin/products/:id` (admin, catalog manager)**
+- **Body (`updateProductSchema`):** `title`, `description`, `categoryId`, `images`, `attributes`, `isActive`, all optional, at least one (`400`). Built from `createProductSchema.partial().shape` plus overrides, `.refine` last (same pattern as `updateCategorySchema`).
+- **`description: null` removes it; `""` -> `400`** (one way to remove, as for categories).
+- **`images` and `attributes` replace the stored array as a whole** (JSON Merge Patch replaces arrays). `[]` empties it; `null` -> `400`. One meaning only, and the count limits still apply in the model, because a whole array is written with `$set` (update validators do not check the array itself for `$push`). Rejected: add/remove fields (`addImages`, `removeImages`): more fields and rules, and `$push` skips the count validator.
+- **`variants` in the body -> `400`** "Variants cannot be changed here; use the variant endpoints" (`z.never().optional()`), same reason as `stock` on create: a stripped key would give `200` and the staff member would think a price changed. Price changes go through P3-T04, where they are audited. Rejected: strip silently (P1-T06 default).
+- `slug` is stripped (immutable, P3-T01): **renaming keeps the slug**. `isActive: false` hides the product; its variants are not touched (purchasable rule, P1-T08).
+- **Category:** checked only when `categoryId` is sent (`ensureActiveCategory`, shared with `createProduct`): unknown `404`, hidden `409`. A product whose current category was hidden later can still be edited.
+- One `findByIdAndUpdate` with `buildMergePatchUpdate(changes)`, `returnDocument: 'after'`, `runValidators: true`. Unknown id -> `404`. Same value as now -> `200`. **Not audited**, like category edits (prices live on variants).
+
+**Endpoint: `DELETE /api/v1/admin/products/:id` (admin, catalog manager)**
+- **Hard delete of the product and all its variants, in one transaction, with a `product.deleted` audit entry.** For a product made by mistake (its slug is otherwise taken forever). Hiding is `PATCH { isActive: false }`, so each endpoint does one thing (same rule as categories).
+- **Refused (`409`) while any variant has stock `> 0`:** units must never disappear without an audit entry. Bring the stock to `0` with an inventory adjustment (P3-T05) first, or hide the product.
+- **Orders are safe:** order items keep snapshots of title, SKU and price (P1-T08).
+- **Everything inside the transaction, reads included:** product (`404`), its variants, the stock check, `Variant.deleteMany`, `Product.deleteOne`, `recordAudit`, each with the session, one after the other. If a stock adjustment changes a variant after our read, our delete gets a write conflict and `transaction()` reruns the callback with fresh data; if it comes after our delete, it waits until we commit and then finds no variant. So the check cannot act on an old value.
+- **Audit:** `before` = `title`, `slug`, `categoryId`, `variants: [{ variantId, sku, price }]` (same shape as `product.created`), no `after`. After the delete it is the only trace of the product.
+- Rejected: DELETE as a soft delete (the same as PATCH, and DELETE would not do what it says); no DELETE at all (a mistaken product stays forever and keeps its slug).
+- **Known and accepted:** a variant added to this product (P3-T04) at the same moment as the delete is not covered by the transaction's read and can be left behind. Staff only, rare.
+
+**Code**
+- `buildMergePatchUpdate(changes)` in `common/utils/` (new folder: generic helpers that belong to no module): returns `{ $set, $unset }` (value -> `$set`, `null` -> `$unset`, `undefined` skipped). Used by `updateCategory` and `updateProduct`; P3-T04 (variant `size`/`color` removal) will use it too.
+- Service functions that write an audit entry take the actor first: `createProduct(actor, data)`, `deleteProduct(actor, id)`.
+
+**Revisit in later tasks**
+- **P4 (cart):** a cart line may point to a deleted variant; the cart treats it as unavailable.
+- **P5 (orders):** cancelling an order puts stock back on its variants, so the delete guard must also refuse while an order that can still be cancelled (`pending`, `accepted`, `packing`) holds one of these variants.
 
 ## Open (the learner decides during `/plan-task`)
 - Transactions versus compensating steps for order creation.

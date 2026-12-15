@@ -130,6 +130,7 @@ Business invariants for the whole phase (brief section 06, adjusted by `01-scope
 - Build the cancellation logic as a **service function** that P6-T04 (staff cancellation) will reuse with different allowed states.
 - Inside one transaction: change status to `cancelled` **only if** the current status is still allowed (conditional update, so a concurrent status change by staff cannot be overwritten); restore stock for every line with atomic increments; decrement the coupon used count if a coupon was used; add a `statusHistory` entry and cancellation details (who, when, reason); write audit entries.
 - Payment status after cancellation follows your state diagram.
+- Deleted products (P3-T03): restoring stock needs the variant to exist. Extend the product delete guard (`deleteProduct`) so it also refuses while an order that can still be cancelled (`pending`, `accepted`, `packing`) holds one of its variants.
 
 **Invariants that apply:** cancelled is a distinct state; history is appended, never overwritten; stock restored exactly once.
 

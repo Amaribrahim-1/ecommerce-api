@@ -167,3 +167,75 @@ The learner had never used a transaction or written to the audit log before this
 - P3-T05: add `initialStockSet` (or the chosen option); stock updates must keep `stock >= n` in the filter (update validators are off).
 - P3-T06/T08: price lives on variants; the public `GET /products/:slug` reuses `SLUG_REGEX`/`SLUG_MAX`.
 - P5-T02: order creation reuses the transaction recipe above.
+
+## 2026-12-15 - P3-T03 Update and deactivate products
+
+The learner did not know how to approach this task at the start. The mentor explained it in two parts (PATCH, including hiding with `isActive`; DELETE) and three decisions, all accepted as suggested. At the learner's request the mentor wrote `updateProductSchema`; the learner wrote the routes, the controllers and the first `updateProduct` and `deleteProduct`; after two reviews the mentor, at the learner's request, rewrote `deleteProduct`, added the shared helpers, wrote the comments and the docs. Decisions: `docs/02-decisions.md`, "Update and delete products (P3-T03)".
+
+**The feature in one story**
+- A catalog manager made "Air Runner" in P3-T02. Two days later they fix a typo in the title, change the photos, or move it to another category: that is `PATCH /admin/products/:id` with only the changed fields. When the shoe stops selling they hide it (`PATCH { "isActive": false }`): it stays in the database, shoppers stop seeing it (checked again in P3-T06/T08). If the product was created by mistake, `DELETE /admin/products/:id` removes it and its variants for good.
+- P3-T04 edits the variants (price, size, color), so variants are refused in this PATCH.
+
+**Concept 1: a partial update (PATCH)**
+- The client sends **only what changed**; every field is optional, but at least one must be sent. Three kinds of value, three meanings: a value = change it; `null` = remove it (only `description` can be removed); missing = leave it alone. This is JSON Merge Patch, the same rule as categories (P3-T01) and addresses (P2-T09).
+- **Arrays are replaced as a whole.** `images: ["a", "b"]` means "the images are now a and b", not "add them". To remove one image, the client sends the list without it; `[]` empties it. One meaning only, so nobody has to guess.
+- The schema is built from the create schema: `createProductSchema.partial()` makes each field optional and **keeps its rules** (length, URL format, count). `.optional()` on the whole object would be wrong: it makes the whole body optional, not each field (same lesson as P3-T01).
+- **Refuse what the client would think was saved.** Zod strips unknown keys silently. For `slug` that is fine. For `variants` it is not: the staff member would get `200` and believe a price changed. So `variants: z.never().optional()` answers `400` with a message that points to the right endpoint, exactly like `stock` on create.
+- On the service side, `buildMergePatchUpdate(changes)` turns the body into one update: values into `$set`, `null`s into `$unset`. Now one shared helper in `common/utils/`, used by categories and products.
+- **`runValidators: true`:** update queries skip the schema validators by default (Mongoose docs, "Update Validators"). Without it, an update could store 11 images even though the model says at most 10. With `$set` of the whole array the count validator runs; with `$push` it would not (Mongoose only checks the pushed items). That is one more reason arrays are replaced as a whole.
+- **The slug does not follow the title** (stable URLs, P3-T01). It is not in the schema, and the model marks it `immutable`.
+
+**Concept 2: soft delete vs hard delete**
+- **Soft delete (hide):** a flag (`isActive: false`). Nothing is lost; links from old orders, audit entries and carts still point to something; it can be undone. Cost: the data stays, and every public read must filter on the flag.
+- **Hard delete:** the document is gone. Clean, but anything that pointed to it now points to nothing, and it cannot be undone.
+- Our rule (same as categories): **PATCH `isActive` hides, DELETE really deletes, and DELETE is guarded.** Each endpoint does exactly what its name says. Here the guard is "no variant has stock", because deleting a variant with 20 units would make 20 units vanish without any audit entry.
+- Products are special because the variants live in **another collection**. MongoDB has no "cascade delete": deleting the product leaves its variants behind unless we delete them ourselves. That is why the variants, the product and the audit entry are deleted together in one transaction.
+- Orders survive a delete because their items keep **snapshots** (title, SKU, price copied at checkout, P1-T08). Carts (P4) and order cancellation (P5) need care later (see "Impact on other tasks").
+
+**Concept 3: why the delete runs fully inside the transaction (a race condition)**
+- Without a transaction: we read the variants (stock `0`), then a catalog manager adds `+20` stock at the same moment, then we delete the variant: 20 units gone, and the check said "fine". Reading first and acting later on what you read is **check-then-act**, the classic race.
+- Inside the transaction, MongoDB protects us (MongoDB Manual, "In-progress Transactions and Write Conflicts"):
+  - If the `+20` lands **after our read but before our delete**, our delete gets a **write conflict**; `mongoose.connection.transaction()` retries the whole callback, reads stock `20`, and answers `409`.
+  - If the `+20` comes **after our delete**, it waits until our transaction commits, and then finds no variant.
+- The rules of P3-T02 still apply: `{ session }` on every operation (reads included, so they see the transaction's data), one `await` after another, no `catch` inside, and a `throw` (`404`, `409`) aborts everything.
+
+**Part 1: PATCH, step by step**
+1. `product.validation.js` -> `updateProductSchema` (mentor): `.partial()` of the create schema, plus `description` (`null` removes, `""` refused), `isActive` (real boolean), `variants` (refused); `.refine` "at least one field" last.
+2. `product.admin.routes.js` -> `.route('/:id').patch(validation({ body, params: idParamsSchema }), updateProductController)` (learner).
+3. `product.controller.js` -> `updateProductController`: `200 { product }` (learner).
+4. `product.service.js` -> `updateProduct(id, changes)` (learner, then mentor): `ensureActiveCategory` only when `categoryId` is sent; one `findByIdAndUpdate(id, buildMergePatchUpdate(changes), { returnDocument: 'after', runValidators: true })`; `null` -> `404`.
+
+**Part 2: DELETE, step by step**
+1. `auditLog.constants.js` -> `PRODUCT_DELETED: 'product.deleted'` (learner).
+2. Route `.delete(validation({ params: idParamsSchema }), deleteProductController)`; controller `200` with `data: null`, actor first (learner, order fixed by the mentor).
+3. `deleteProduct(actor, id)` (mentor): inside `mongoose.connection.transaction`: `Product.findById(id).session(session)` -> `404`; `Variant.find({ productId }).session(session)`; any `stock > 0` -> `409`; `Variant.deleteMany`; `Product.deleteOne`; `recordAudit` with `before` = title, slug, categoryId and the variants (id, SKU, price).
+
+**Most important review feedback (mistakes made on the way, and why they mattered)**
+- **Filter by `_id`, not `id`.** `Product.deleteOne({ id })`: `id` is a Mongoose virtual, not a stored field. Since Mongoose 7 `strictQuery` is `false`, so the filter is sent as it is and matches **nothing**. The request still answered `200`.
+- **`deleteOne` returns a result, not the document** (`{ acknowledged, deletedCount }`). So `deletedProduct.productId` was `undefined`, and a filter `{ productId: undefined }` is treated as `{ productId: null }`: no variant was deleted. Use `findById`/`findOneAndDelete` when you need the document.
+- Together those two meant: `200`, nothing deleted, and an audit entry saying "deleted". **A success response proves nothing; check the database.**
+- **A write without `{ session }` is outside the transaction** (`Variant.deleteMany`): it stays done even if the transaction aborts (again, as in P3-T02).
+- **The agreed rule must be in the code:** the stock guard was missing.
+- **An audit `before` must hold the data, not a query result**: after a delete, the entry is the only trace left.
+- **Missing category check on update:** a product could be moved to an unknown or hidden category.
+- **Duplicated code drifts:** the same category check was copied into `updateProduct`; now one `ensureActiveCategory`.
+- **Same argument order everywhere:** services that audit take the actor first.
+
+**Final review fixes (mentor)**
+- `buildMergePatchUpdate` in `common/utils/`, used by `updateCategory` and `updateProduct` (P3-T04 is the third user).
+- Comments on `updateProduct` and `deleteProduct` (slug rule, no audit for edits, `runValidators`, the race, P4/P5 follow-ups).
+- `data-model.md` (product delete rule, `product.deleted`), folder structure (`common/utils/`), this log, the index.
+
+**Verification**
+- Mentor: ESLint and Prettier clean; all routes load; `updateProductSchema` checked with `safeParse` (`{}`, only `slug`, `description: null` and `""`, `images: []` and `null`, `isActive: "false"`, `variants`, bad `categoryId`); `buildMergePatchUpdate` output checked. Nothing was run against the database.
+- Learner, still to confirm in Postman: title change -> `200`, slug unchanged; `categoryId` unknown `404`, hidden `409`, malformed `400`; 11 images `400`; `description: null` removes it; `images: []` empties them; `variants` in the body `400`; `isActive: false` -> `200`, variants unchanged in Atlas; DELETE a product with stock `0` -> `200`, product and variants gone from Atlas, one `product.deleted` entry in `GET /admin/audit-logs?entityType=Product`; DELETE again -> `404`; a variant with stock (set by hand in Atlas until P3-T05) -> `409`, nothing deleted; `401` without a token, `403` for customer and order operator. Note: recheck in P3-T06/T08 that a hidden product never appears in public reads.
+
+**Concepts learned**
+- Partial updates and JSON Merge Patch (value / `null` / missing; arrays replaced whole); Zod `.partial()` vs `.optional()`, `z.never()` to refuse a key with a clear message; update validators and `runValidators` (and what `$push` skips); soft vs hard delete; no cascade delete in MongoDB; check-then-act races and how a transaction's write conflicts and retries close them; `strictQuery` and why a wrong field name in a filter matches nothing; `deleteOne` result vs a returned document; `undefined` in a filter means `null`.
+
+**Impact on other tasks**
+- P3-T04: variant PATCH uses `buildMergePatchUpdate` (removing `size`/`color` with `null`); a variant added while its product is being deleted is a known, accepted gap.
+- P3-T05: stock must be `0` before a product can be deleted, so the adjustment endpoint is how staff empty it.
+- P3-T06/T08: public reads filter on `isActive` of product, category and variant; recheck that a hidden product never appears.
+- P4: a cart line may point to a deleted variant; treat it as unavailable.
+- P5: the delete guard must also refuse while an order that can still be cancelled holds one of the variants (cancel puts stock back).

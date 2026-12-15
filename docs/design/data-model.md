@@ -41,7 +41,7 @@ Append-only record of who changed what and when.
 |---|---|---|
 | actorId | ObjectId (ref User) | required |
 | actorRole | String | role at the time of the action (it can change later) |
-| action | String enum | `<entity>.<what happened>`. Built in P2-T10: `user.role_changed`, `user.status_changed`; P3-T02: `product.created`. Planned (each added by its task): `variant.price_changed`, `variant.stock_adjusted`, `coupon.created`, `coupon.changed`, `order.status_changed`, `order.payment_status_changed` |
+| action | String enum | `<entity>.<what happened>`. Built in P2-T10: `user.role_changed`, `user.status_changed`; P3-T02: `product.created`; P3-T03: `product.deleted`. Planned (each added by its task): `variant.price_changed`, `variant.stock_adjusted`, `coupon.created`, `coupon.changed`, `order.status_changed`, `order.payment_status_changed` |
 | entityType | String enum | the model name: `User` (P2-T10), `Product` (P3-T02); later `Variant`, `Coupon`, `ShippingZone`, `Order` |
 | entityId | ObjectId | required |
 | before, after | Mixed | old and new values (only the changed fields) |
@@ -85,6 +85,7 @@ No subcategories in the MVP (optional extra in Phase 8; it would add a `parentId
 
 Indexes: `slug` unique; `categoryId`; a text index for search (decided in P3-T07).
 A product does not store its variants. Variants point to the product.
+Hiding a product is `isActive: false` (its variants are not touched). DELETE removes the product and all its variants for good, in one transaction with a `product.deleted` audit entry, and is refused while any variant has stock (P3-T03).
 
 ## Variant (collection `variants`, one document per SKU)
 | Field | Type | Rules |

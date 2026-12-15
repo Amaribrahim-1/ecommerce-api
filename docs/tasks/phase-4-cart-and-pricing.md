@@ -73,7 +73,7 @@ Goal of the phase: an editable cart, shipping fees by governorate zone, coupons 
   - `PATCH /api/v1/cart/items/:variantId`: new quantity.
   - `DELETE /api/v1/cart/items/:variantId`
   - `DELETE /api/v1/cart`
-- Stale items: when a variant was deactivated, its stock dropped below the cart quantity, or its price changed, `GET /cart` still loads and marks each problem line (for example unavailable, not enough stock with the available amount). Unavailable lines do not count in the subtotal. Decide whether the cart fixes them automatically or only reports them.
+- Stale items: when a variant was deactivated or deleted (with its product, P3-T03), its stock dropped below the cart quantity, or its price changed, `GET /cart` still loads and marks each problem line (for example unavailable, not enough stock with the available amount). Unavailable lines do not count in the subtotal. Decide whether the cart fixes them automatically or only reports them.
 
 **Acceptance criteria (verify in Postman)**
 - Update quantity -> subtotal changes. Remove -> line gone. Clear -> empty cart.
