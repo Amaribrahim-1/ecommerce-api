@@ -10,10 +10,12 @@
 export const AUDIT_ACTIONS = Object.freeze({
   USER_ROLE_CHANGED: 'user.role_changed',
   USER_STATUS_CHANGED: 'user.status_changed',
+  PRODUCT_CREATED: 'product.created',
 });
 
 // The model name of the changed document. entityType + entityId together point
 // to one document in any collection (a polymorphic reference).
 export const AUDIT_ENTITY_TYPES = Object.freeze({
   USER: 'User',
+  PRODUCT: 'Product',
 });
