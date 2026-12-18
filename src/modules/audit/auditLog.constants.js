@@ -5,9 +5,8 @@
 //
 // Naming: "<entity>.<what happened>", so the name says what it is about
 // (user.status_changed and a later order.status_changed never mix).
-// Each later task adds its own actions here (P3-T05: variant.stock_adjusted,
-// ...):
-// only what is used today, like the User fields.
+// Each later task adds its own actions here (P4: coupons and shipping zones,
+// P6: order status, ...): only what is used today, like the User fields.
 export const AUDIT_ACTIONS = Object.freeze({
   USER_ROLE_CHANGED: 'user.role_changed',
   USER_STATUS_CHANGED: 'user.status_changed',
@@ -15,6 +14,7 @@ export const AUDIT_ACTIONS = Object.freeze({
   PRODUCT_DELETED: 'product.deleted',
   VARIANT_CREATED: 'variant.created',
   VARIANT_PRICE_CHANGED: 'variant.price_changed',
+  VARIANT_STOCK_ADJUSTED: 'variant.stock_adjusted',
 });
 
 // The model name of the changed document. entityType + entityId together point
@@ -24,3 +24,22 @@ export const AUDIT_ENTITY_TYPES = Object.freeze({
   PRODUCT: 'Product',
   VARIANT: 'Variant',
 });
+
+// Why a stock change happened. The audit log is the stock ledger (P1-T08), so
+// every stock entry carries one of these. They live here, not in catalog,
+// because the AuditLog schema needs them for its enum and audit imports no
+// business module. These five are the manual reasons a staff member may send.
+// P5 adds order_placed and order_cancelled, written by the order code only:
+// from then on the request body must accept the manual ones only.
+export const STOCK_REASONS = Object.freeze({
+  INITIAL_STOCK: 'initial_stock',
+  RESTOCK: 'restock',
+  DAMAGED: 'damaged',
+  LOST: 'lost',
+  CORRECTION: 'correction',
+});
+
+// Longest free-text note a staff member can attach to an entry. Shared by the
+// AuditLog schema and the Zod schemas. A practical limit, not a documented
+// rule.
+export const AUDIT_NOTE_MAX = 500;

@@ -13,15 +13,27 @@ import { AuditLog } from './auditLog.model.js';
 //
 // before/after hold only the changed business fields. Never a password
 // hash, a token or any secret: admins read this log, and it is never deleted.
+// reason (stock entries only, from STOCK_REASONS), note (staff free text) and
+// meta (small context such as { change }) are optional.
 //
 // A failure is NOT swallowed: the error goes up to the caller, so a change
-// that cannot be recorded is never reported as a success. Without a
-// transaction the main change has already been written when this fails
-// (accepted, rare; see docs/02-decisions.md). From P5-T02 the caller passes
-// { session } and the main change and this entry are saved together or not
-// at all.
+// that cannot be recorded is never reported as a success. Callers that change
+// prices or stock (catalog, from P3-T02) pass { session }, so the main change
+// and this entry are saved together or not at all. The role and status
+// changes of P2-T05 still write without a transaction (the gap accepted in
+// docs/02-decisions.md, P2-T10).
 export const recordAudit = async (entry, { session } = {}) => {
-  const { actor, action, entityType, entityId, before, after, reason } = entry;
+  const {
+    actor,
+    action,
+    entityType,
+    entityId,
+    before,
+    after,
+    reason,
+    note,
+    meta,
+  } = entry;
 
   const auditLog = new AuditLog({
     actorId: actor._id,
@@ -32,6 +44,8 @@ export const recordAudit = async (entry, { session } = {}) => {
     before,
     after,
     reason,
+    note,
+    meta,
   });
 
   // save() takes the session option, so the same call works inside and

@@ -1,6 +1,11 @@
 import mongoose from 'mongoose';
 import { ROLES } from '../../common/constants/roles.js';
-import { AUDIT_ACTIONS, AUDIT_ENTITY_TYPES } from './auditLog.constants.js';
+import {
+  AUDIT_ACTIONS,
+  AUDIT_ENTITY_TYPES,
+  AUDIT_NOTE_MAX,
+  STOCK_REASONS,
+} from './auditLog.constants.js';
 
 // One entry = one change: who did what, to which document, from what to what,
 // and when. Append-only: entries are created by recordAudit (auditLog.service.js)
@@ -47,9 +52,29 @@ const auditLogSchema = new mongoose.Schema(
     // Empty for actions that have no "before" (a creation, later).
     before: { type: mongoose.Schema.Types.Mixed, immutable: true },
     after: { type: mongoose.Schema.Types.Mixed, immutable: true },
-    // Why the change was made. Optional free text for now; stock changes
-    // (P3-T05) will make it a fixed list, required for them.
-    reason: { type: String, trim: true, immutable: true },
+    // Why the stock changed: a fixed list, because the log is the stock ledger
+    // and reports group by it. Required for stock entries (a function in
+    // `required` runs with the document as `this`), absent for the others.
+    reason: {
+      type: String,
+      enum: Object.values(STOCK_REASONS),
+      required: function () {
+        return this.action === AUDIT_ACTIONS.VARIANT_STOCK_ADJUSTED;
+      },
+      immutable: true,
+    },
+    // Free text from the staff member, for example "box 7 wet in the
+    // warehouse". Optional.
+    note: {
+      type: String,
+      trim: true,
+      maxlength: AUDIT_NOTE_MAX,
+      immutable: true,
+    },
+    // Small extra context whose shape depends on the action, for example
+    // { change: -2 } for a stock adjustment (later { change, orderId } for a
+    // stock change made by an order).
+    meta: { type: mongoose.Schema.Types.Mixed, immutable: true },
   },
   {
     // createdAt only: an entry is never updated, so updatedAt has no meaning.
