@@ -315,3 +315,83 @@ The mentor explained the task in two parts (add a variant; edit a variant) with 
 - P3-T05: stock adjustments are variant code (`variant.*` or their own files); the variant already has `variant.created` as its first audit entry.
 - P3-T06: if the product keeps a denormalized min/max price, `createVariant` and `updateVariant` must update it in the same transaction.
 - P3-T08: public reads show active variants only; staff see all, with exact stock.
+
+## 2026-12-18 - P3-T05 Inventory adjustments (including initial stock)
+
+The mentor explained the task in two parts (the adjustment endpoint; the initial stock) with six decisions. The learner accepted the four part-1 decisions and asked the mentor to write part 1; then asked to be taught `$inc`, the race and the guards (a lesson in `docs/current-task.md`, plus the line `if (change < 0) filter.stock = { $gte: -change }` explained in the chat); then asked the mentor to finish the task, so the mentor took the two part-2 decisions as suggested and wrote part 2, the comments and the docs. The learner read the code and asked about three lines (answers below); `/review-task` returned "Ready" after small fixes the mentor applied at the learner's request. Decisions: `docs/02-decisions.md`, "Inventory adjustments (P3-T05)".
+
+**The feature in one story**
+- Size 44 of "Air Runner" was created with stock `0` (P3-T04). 20 pairs arrive: the catalog manager records `initial_stock` `20`. A month later `restock` `10` (stock 30). A pair is torn: `damaged` `-1` (stock 29). `lost` `-100` is refused (`409`) and nothing changes. Each successful adjustment leaves one entry in the audit log, the stock ledger.
+- P5-T02 deducts stock for orders with the same pattern.
+
+**Concept 1: `$inc` vs `$set`**
+- `$set: { stock: 18 }`: JavaScript computed 18 from a value it read earlier, and the database stores it.
+- `$inc: { stock: -2 }`: the database computes from the value it holds **now**. A negative number subtracts.
+
+**Concept 2: the read-modify-write race (stock 3, two requests of `-2` at the same moment)**
+- Read in JavaScript, check with `if`, write with `$set`: both read 3, both pass, both write 1. 4 units left out of 3, and one change is lost (lost update). The `if` checked a photo of the past.
+- `$inc` alone: 3 -> 1 -> -1. Nothing lost, but negative stock (overselling).
+- `$inc` with the condition in the filter (`{ _id, stock: { $gte: 2 } }`): the first matches (3 -> 1); for the second MongoDB checks 1 >= 2 at the moment of the write, nothing matches, `null` -> `409`. MongoDB finds, checks and updates one document as one step (MongoDB Manual, "Atomicity and Transactions"): an **atomic conditional update**.
+- The line `filter.stock = { $gte: -change }`: "the result must not go below 0" is `stock + change >= 0`, which is `stock >= -change`. With `change = -2`, `-change = 2`. A positive change needs no stock condition.
+
+**Concept 3: four guards, each against something else**
+1. Zod: the shape of the request (whole number, not 0, a known reason). Not concurrency.
+2. The condition in the filter: the real guard against races, checked by the database during the write.
+3. `min: 0` in the schema: `save()` and `create()` only. Update validators never run on `$inc`, even with `runValidators: true` (Mongoose docs, "Update Validators Only Run For Some Operations").
+4. The transaction: keeps the stock and its ledger entry together; it is not the race guard here.
+- Rule: a decision that depends on a value that can change (stock, status, a flag) goes into the filter of the write, never into an `if` before it.
+
+**Concept 4: "only once" is the same pattern**
+- `initial_stock`: the filter says "flag not set yet" (`initialStockSet: { $ne: true }`) and the update sets it (`$set: { initialStockSet: true }`) next to the `$inc`. Check and mark in one step, so of two requests only one matches.
+- `{ $ne: true }` and not `false`: a Mongoose default is not written into documents already in the database, and `$ne` also matches a missing field (MongoDB Manual, "$ne").
+- Every other reason requires the flag (`initialStockSet: true`), so a variant's history always starts with `initial_stock`.
+
+**Concept 5: when the filter matches nothing**
+- `findOneAndUpdate` returns `null`, it does not throw. The service must throw, or the transaction commits as if all went well.
+- `null` has several causes, so a read **after** the failed write picks the answer (`404`, or `409` with the reason). It decides nothing; the success path has no extra read.
+- `before` for the audit = `after - change`: exact, because the update was one atomic step.
+
+**Part 1: the adjustment endpoint, step by step (mentor)**
+1. `auditLog.constants.js`: `VARIANT_STOCK_ADJUSTED`, `STOCK_REASONS`, `AUDIT_NOTE_MAX`.
+2. `auditLog.model.js`: `reason` an enum, required when `action` is `variant.stock_adjusted` (`required` as a function); new `note` and `meta`, both immutable. `recordAudit` passes them on.
+3. `stockAdjustment.validation.js`: `stockAdjustmentParamsSchema` (`variantId`), `createStockAdjustmentSchema` (`change`, `reason`, `note`).
+4. `stockAdjustment.service.js`: `adjustStock(actor, variantId, data)`: one transaction, `findOneAndUpdate(filter, { $inc }, { returnDocument: 'after', session })`, throw on `null`, `recordAudit` with `before`/`after`/`reason`/`note`/`meta`.
+5. `stockAdjustment.controller.js` (`200 { variant }`), `stockAdjustment.admin.routes.js` (guard with `router.use()`), mounted at `/admin/variants` in `routes.js`.
+
+**Part 2: the initial stock, step by step (mentor)**
+1. `variant.model.js`: `initialStockSet` (Boolean, default `false`).
+2. `createStockAdjustmentSchema`: `.refine` on the object: `initial_stock` needs a positive change (path `change`).
+3. `stockAdjustment.service.js`: `buildStockUpdate` (filter and update by reason), `explainRefusedAdjustment` (the read after a refused write: `404` or one of three `409` messages).
+
+**Questions the learner asked while reading (and the answers)**
+- *`filter.stock = { $gte: -change }`?* `$gte` = "greater than or equal". With `change = -2`, `-change = 2`, so the filter says "this variant **and** stock at least 2". "Stock must not go below 0" is `stock + change >= 0`, which is `stock >= -change`. A positive change needs no condition.
+- *`data.reason !== STOCK_REASONS.INITIAL_STOCK || data.change > 0`?* A `.refine` describes the **valid** request: `true` = fine, `false` = error. It reads "valid if the reason is not `initial_stock`, or the change is positive". Any other reason passes on the first half; the error appears only for `initial_stock` **and** a negative change. The pattern "if A then B" is written `!A || B`. Why `400` and not leave it to the filter: a negative first stock is an input mistake (`400`), not a state conflict (`409`), and the acceptance criteria ask for `400`.
+- *Why `{ $ne: true }` and not `false`?* `$ne` = "not equal". Variants saved before P3-T05 have no `initialStockSet` in the database (a default is not written into old documents). `{ initialStockSet: false }` would never match them, so they could never get an initial stock; `{ $ne: true }` matches `false` **and** a missing field. Alternative not taken: a migration script that writes `false` everywhere.
+
+**Review (`/review-task`, 2026-12-18): "Ready" after small fixes by the mentor**
+- All acceptance criteria are covered by the code; the learner confirms them in Postman (list below).
+- `explainRefusedAdjustment` decided "already set" from the reason alone. Through the HTTP endpoint that was right (Zod makes an `initial_stock` change positive, so only the flag can refuse it), but a caller without Zod (the seed, P7-T05) sending a negative `initial_stock` would have been told "already set". Now each check looks at the field its filter condition is about, in the filter's order. Lesson: an error message must come from the same facts the filter checked.
+- A known limit was written down: the read after the refused write may see a newer state in a rare race (transactions with read concern `"local"` may, not must, read from their snapshot). Only the message can be less precise; the data is never wrong.
+- The comment on the `.refine` was made exact: Zod skips refinements while **any** field has a type error, so a client sees this error after fixing the others.
+- A stale comment in `recordAudit` still said callers pass `{ session }` only "from P5-T02"; catalog does it since P3-T02. Updated, and the new `reason`/`note`/`meta` are described there.
+- Considered, not done: a maximum per adjustment (the task has none, and `z.int()` already limits to safe integers); a `reason` filter on `GET /admin/audit-logs` (useful for "all lost units", not required; revisit with the low-stock report, P7-T03).
+
+**Verification**
+- Mentor: ESLint and Prettier clean; all routes load (no server, no database); the schema checked with `safeParse` (`20 restock`, `-2 damaged`, `note: "  "` dropped, `0`, `1.5`, `"20"`, missing reason, `stolen`, `order_placed`, `initial_stock` `-5` and `1.5`); an AuditLog stock entry without `reason` is refused and a role entry without it is valid; a new Variant has `initialStockSet: false`; the cast filter and update of an `initial_stock` checked in memory. Nothing was run against the database.
+- Learner, still to confirm in Postman (on a variant never adjusted, stock `0`):
+  - `restock` `20` first -> `409` "Set the initial stock first".
+  - `initial_stock` `20` -> `200`, stock `20`, `initialStockSet: true`, one entry with reason `initial_stock`, before `0`, after `20`, `meta.change` `20`, the actor.
+  - `initial_stock` again -> `409`, stock still `20`, no new entry. `initial_stock` `-5` -> `400`.
+  - `damaged` `-2` -> `200`, stock `18`, one entry. `lost` `-100` -> `409`, stock still `18`, no entry. `restock` `10` -> `28`.
+  - `change` `0`, `1.5`, `"20"`; missing reason; `stolen`; `order_placed` -> `400`. A body with `+20` -> `400` "not valid JSON".
+  - Unknown `variantId` -> `404`; malformed id -> `400`; no token -> `401`; order operator or customer -> `403`.
+  - Entries: `GET /admin/audit-logs?entityType=Variant&entityId=<id>`.
+
+**Concepts learned**
+- `$inc` vs `$set`; the read-modify-write race and the lost update; overselling; atomic conditional updates (the guard in the filter); `$gte` and `$ne` (and `$ne` on a missing field); defaults are not written into old documents; update validators and `$inc`; `null` from `findOneAndUpdate` and throwing to abort a transaction; a read after a failed write to pick the error; deriving `before` from an atomic result; `required` as a function in Mongoose; Zod `.refine` across two fields with `path`.
+
+**Impact on other tasks**
+- P5-T02: each order line is the same conditional `$inc` (`stock: { $gte: quantity }`) inside the order's transaction; one refused line throws and the whole order is aborted. Entries with `order_placed` and `meta: { change, orderId }`; add those reasons to `STOCK_REASONS` and keep the body on the manual reasons only.
+- P5-T05 / P6-T04: cancellation restores stock with `$inc` and `order_cancelled`.
+- P3-T03 delete guard (stock `> 0` -> `409`) can now be satisfied: bring the stock to `0` with an adjustment.
+- P7-T03 reads `stock`; P7-T05 (seed) calls `adjustStock` with `initial_stock`.

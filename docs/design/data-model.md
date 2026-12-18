@@ -41,13 +41,13 @@ Append-only record of who changed what and when.
 |---|---|---|
 | actorId | ObjectId (ref User) | required |
 | actorRole | String | role at the time of the action (it can change later) |
-| action | String enum | `<entity>.<what happened>`. Built in P2-T10: `user.role_changed`, `user.status_changed`; P3-T02: `product.created`; P3-T03: `product.deleted`; P3-T04: `variant.created`, `variant.price_changed`. Planned (each added by its task): `variant.stock_adjusted`, `coupon.created`, `coupon.changed`, `order.status_changed`, `order.payment_status_changed` |
+| action | String enum | `<entity>.<what happened>`. Built in P2-T10: `user.role_changed`, `user.status_changed`; P3-T02: `product.created`; P3-T03: `product.deleted`; P3-T04: `variant.created`, `variant.price_changed`; P3-T05: `variant.stock_adjusted`. Planned (each added by its task): `coupon.created`, `coupon.changed`, `order.status_changed`, `order.payment_status_changed` |
 | entityType | String enum | the model name: `User` (P2-T10), `Product` (P3-T02), `Variant` (P3-T04); later `Coupon`, `ShippingZone`, `Order` |
 | entityId | ObjectId | required |
 | before, after | Mixed | old and new values (only the changed fields) |
-| reason | String | optional free text in P2-T10; becomes an enum, required for every stock change, in P3-T05: `initial_stock`, `restock`, `damaged`, `lost`, `correction` (manual) and `order_placed`, `order_cancelled` (automatic, P5) |
-| note | String | optional free text from staff (added when a task needs it) |
-| meta | Mixed | small extra context, for example `{ change: -2 }` or `{ orderId }` for stock changes caused by an order (added in P3-T05) |
+| reason | String enum | `STOCK_REASONS` (P3-T05): `initial_stock`, `restock`, `damaged`, `lost`, `correction`; P5 adds `order_placed`, `order_cancelled` (written by order code only). Required when `action` is `variant.stock_adjusted`, absent otherwise |
+| note | String | optional free text from staff, at most 500 (`AUDIT_NOTE_MAX`), added in P3-T05 |
+| meta | Mixed | small extra context, for example `{ change: -2 }`; later `{ change, orderId }` for stock changes caused by an order (added in P3-T05) |
 | createdAt | Date | automatic; no `updatedAt` (an entry is never updated) |
 
 Every field is `immutable`, and there is no `__v` (`versionKey: false`).
@@ -95,7 +95,7 @@ Hiding a product is `isActive: false` (its variants are not touched). DELETE rem
 | size, color | String | optional, normalized to lowercase, never stored as `""` |
 | price | Number | integer in piasters, `> 0` (a sellable SKU with price 0 is almost always a typing mistake); integer checked by a custom validator (Mongoose has none built in) |
 | stock | Number | integer, `min: 0`, default `0` (changed only by inventory adjustments and orders) |
-| initialStockSet | Boolean | default `false`; makes the "one initial_stock only" rule atomic (proposal, final decision in P3-T05) |
+| initialStockSet | Boolean | default `false`; set by the same conditional update that adds the `initial_stock` (P3-T05), so "only once" is atomic; every other adjustment requires it. Queried with `{ $ne: true }` because variants saved before P3-T05 do not have the field |
 | isActive | Boolean | default `true` |
 
 Indexes: `sku` unique; `{ productId, size, color }` **unique** (no two variants of one product with the same size and color). This compound index also serves "all variants of a product" (`productId` is its prefix), so no separate `productId` index is needed. A missing `size` or `color` is indexed as `null`, so a product can have only one variant without a size (MongoDB Manual, Unique Indexes): that is the rule we want.

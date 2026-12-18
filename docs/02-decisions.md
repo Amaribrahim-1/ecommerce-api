@@ -149,7 +149,7 @@ Full model: `docs/design/erd.md` (diagram) and `docs/design/data-model.md` (fiel
 - **Purchasable rule:** a line can be added, quoted or ordered only if the variant, its product and the product's category are all active. Deactivating a product or category never rewrites its variants; the check reads all three. Affects P3-T06/T08, P4-T02/T03, P5-T01.
 - **Money invariants added:** variant price `> 0`; order `discount <= subtotal` (so the total never goes negative, EC-08).
 - **Clearing optional indexed fields:** use `$unset`, not `null` (a sparse index still indexes `null`, MongoDB Manual, Sparse Indexes). Applies to the reset-token fields (P2-T07/T08).
-- **To verify when the task comes up (not yet confirmed):** unique multikey + partial index for shipping zones (test on Atlas in P4-T01); duplicate-key behavior inside a transaction for the random `orderNumber` (P5-T01); `initialStockSet` flag versus other options for `initial_stock` (P3-T05); hash choice for the reset token (P2-T07).
+- **To verify when the task comes up (not yet confirmed):** unique multikey + partial index for shipping zones (test on Atlas in P4-T01); duplicate-key behavior inside a transaction for the random `orderNumber` (P5-T01); `initialStockSet` flag versus other options for `initial_stock` (P3-T05: flag chosen, see "Inventory adjustments (P3-T05)"); hash choice for the reset token (P2-T07).
 
 ### Order and payment state machines (P1-T09)
 Full diagrams and transition tables: `docs/design/order-state-machine.md`.
@@ -226,7 +226,11 @@ src/
                              product.controller.js, product.admin.routes.js (P3-T02);
                              variant.validation.js, variant.service.js,
                              variant.controller.js (P3-T04; variant routes stay in
-                             product.admin.routes.js, under /:id/variants)
+                             product.admin.routes.js, under /:id/variants);
+                             stockAdjustment.validation.js, stockAdjustment.service.js,
+                             stockAdjustment.controller.js,
+                             stockAdjustment.admin.routes.js (P3-T05, mounted at
+                             /admin/variants)
     ...
 scripts/                     seed and other scripts, outside src
 ```
@@ -561,6 +565,33 @@ Agreed with the learner (the mentor's suggestions, all seven accepted). The lear
 **Revisit in later tasks**
 - **P3-T05:** stock adjustments are variant code: they go in `variant.*` (or their own files) under the decision taken there.
 - **P3-T06:** if a denormalized min/max price is kept on the product, `createVariant` and `updateVariant` (price and `isActive`) must update it in the same transaction.
+
+### Inventory adjustments (P3-T05)
+Agreed with the learner (the mentor's suggestions; the four part-1 decisions accepted explicitly, the two part-2 decisions taken by the mentor when the learner asked them to finish the task). At the learner's request the mentor wrote the whole task, the comments and this section, and explained `$inc`, the read-modify-write race and the guards in `docs/current-task.md` and in the chat. Sources through Context7: MongoDB Manual ("Atomicity and Transactions": single-document atomicity, "include the expected current value in the update filter"; `$ne`: "This includes documents that do not contain the field"), Mongoose docs (`validation.html` "Update Validators Only Run For Some Operations": not `$inc`), Zod 4 docs (zod.dev/api: `z.enum()` with an enum-like object, `z.int()` safe-integer range). RFC 8259 section 6 (a JSON number has no leading `+`).
+
+**Code layout**
+- **Own files: `stockAdjustment.validation.js`, `stockAdjustment.service.js`, `stockAdjustment.controller.js`, `stockAdjustment.admin.routes.js`** in `catalog`. The router is mounted at `/admin/variants` in `routes.js` and sets `authenticate, authorize(ADMIN, CATALOG_MANAGER)` once with `router.use()`. Why: the URL is under the variant, not the product, so it cannot live in `product.admin.routes.js`; the resource is called `stock-adjustments`; its rules have nothing in common with editing a variant. Rejected: `variant.*` files with a `variant.admin.routes.js` (confusing next to the variant routes in `product.admin.routes.js`, and `variant.service.js` keeps growing); moving the URL under `/admin/products/:id/variants/:variantId` (changes the task's contract, and the staff member would need a product id to change stock). `catalog` now has 23 files: revisit subfolders at the end of Phase 3.
+- **`STOCK_REASONS` and `AUDIT_NOTE_MAX` in `auditLog.constants.js`**: the AuditLog schema needs the reasons for its enum, and `audit` imports no business module (P2-T10). `catalog` imports them (the allowed direction).
+
+**Endpoint: `POST /api/v1/admin/variants/:variantId/stock-adjustments` (admin, catalog manager)**
+- **Body:** `change` (`z.int()`, not `0`: `0`, `1.5`, `"20"` -> `400`), `reason` (`z.enum(STOCK_REASONS)`: missing or unknown -> `400`), `note` (optional, at most `AUDIT_NOTE_MAX` = 500, `""` not stored). `initial_stock` with a change `<= 0` -> `400` (`.refine` on the object, path `change`; Zod skips it while any field has a type error, so it can appear on the client's next try: accepted). A body with `+20` is not JSON and is refused by `express.json()` (`400`).
+- **One atomic conditional update** (`findOneAndUpdate` with `$inc`): every rule that depends on the variant's current state is a condition in the filter, checked by MongoDB at the moment of the write. Never read the stock in JavaScript and decide there (read-modify-write race: two requests both see 3 and both take 2). Stock going out: `stock: { $gte: -change }` (stock + change >= 0); coming in needs no stock condition.
+- **No `runValidators`**: update validators never run on `$inc`, so the schema's `min: 0` cannot help. The filter is the only guard against negative stock.
+- **`null` result -> a follow-up read picks the answer** (`explainRefusedAdjustment`): unknown variant `404`; otherwise `409` with the reason (initial stock already set / set the initial stock first / not enough stock). The write already failed, so the read decides nothing; the success path has no extra read. Each check looks at the field its filter condition is about (not at the reason alone), so the message stays right for a caller that skips Zod (the seed). **Known and accepted:** in a rare race the variant can change between the refused write and this read (a transaction with read concern `"local"` may, but need not, read from its snapshot: MongoDB Manual, "Transactions and Read Concern"); the data stays right, only the message could be the less precise one. Rejected: read first then the conditional update (an extra read on every success, and it looks like the read is the guard); `409` for every case (the task wants `404` for an unknown id).
+- **One transaction for the update and its audit entry**: the audit log is the stock ledger (P1-T08), so a stock change without its entry would leave the ledger wrong. Concurrent adjustments of one variant get a write conflict and `transaction()` retries with fresh data. Rejected: update then audit without a transaction (the P2-T10 gap, closed now that transactions are known).
+- **`before` = `after - change`** (`returnDocument: 'after'`): exact, because the update is one atomic step; no read first. Rejected: `returnDocument: 'before'` (the response needs the new document); reading first (read-then-write).
+- **Audit entry:** `variant.stock_adjusted` on `Variant`, `before: { stock }`, `after: { stock }`, `reason`, `note`, `meta: { change }`, the actor. A refused adjustment writes nothing (the transaction is aborted).
+- A hidden variant, or one of a hidden product, can be adjusted (stock is prepared before showing, same rule as adding a variant).
+- **Response `200` with `{ variant }`**, including the new `stock` and `initialStockSet`. `200`, not `201`: no adjustment document is created; the entry lives in the audit log.
+
+**Initial stock**
+- **A flag `initialStockSet` on the Variant** (Boolean, default `false`), checked **and** set in the same conditional update: filter `initialStockSet: { $ne: true }`, update `$set: { initialStockSet: true }` next to the `$inc`. Of two `initial_stock` requests at the same moment only one matches; the other gets `409`. `{ $ne: true }`, not `false`: variants saved before P3-T05 have no such field in the database (a Mongoose default is not written into old documents), and `$ne` also matches a missing field. Rejected: looking for an earlier entry in the audit log (a check in another collection, safe only through a write conflict inside the transaction, invisible in the code, and `catalog` would depend on reading the log); a unique partial index on the audit log (a catalog rule inside a general collection).
+- **Every other reason requires the initial stock first** (filter `initialStockSet: true`) -> `409` "Set the initial stock first". So every variant's stock history starts with its `initial_stock` entry, the flag means exactly what its name says, and the task's rule ("no previous adjustment") holds by construction. Rejected: any adjustment sets the flag (closer to the task's wording, but the flag would need another name and a history could start with any reason).
+- The flag is never sent by a client: the variant create and update schemas strip unknown keys.
+
+**Revisit in later tasks**
+- **P5-T02/T05:** order lines use the same conditional `$inc` (`stock: { $gte: quantity }`) inside the order's transaction, and write `variant.stock_adjusted` entries with `order_placed` / `order_cancelled` and `meta: { change, orderId }`. Those two reasons are added to `STOCK_REASONS` then, and the request body must accept the manual reasons only.
+- **P7-T03 (low-stock report)** reads `stock`; **P7-T05 (seed)** calls `adjustStock` with `initial_stock`.
 
 ## Open (the learner decides during `/plan-task`)
 - Transactions versus compensating steps for order creation.
