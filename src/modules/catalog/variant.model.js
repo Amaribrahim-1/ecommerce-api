@@ -70,13 +70,24 @@ const variantSchema = new mongoose.Schema(
     },
     // Set to 0 by this default on creation; it changes only through inventory
     // adjustments (P3-T05) and orders (Phase 5), never from a create or edit
-    // body. min: 0 guards save() and create(); update queries skip validators
-    // by default, so stock updates must keep "stock >= n" in their filter.
+    // body. min: 0 guards save() and create() only: update validators never
+    // run on $inc, even with runValidators, so every stock update must keep
+    // "stock >= n" in its filter (stockAdjustment.service.js).
     stock: {
       type: Number,
       default: 0,
       min: [0, 'Stock cannot be negative'],
       validate: wholeNumber('Stock'),
+    },
+    // true once the first stock (reason initial_stock) has been recorded. Set
+    // by the same atomic update that adds that stock, so "only once" holds
+    // even for two requests at the same moment (P3-T05). Never sent by a
+    // client: the variant schemas strip it. Variants saved before P3-T05 do
+    // not have it in the database (a default is not written into old
+    // documents), so queries use { $ne: true }, which matches a missing field.
+    initialStockSet: {
+      type: Boolean,
+      default: false,
     },
     // A hidden variant cannot be bought, even if its product is active.
     isActive: {

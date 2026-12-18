@@ -7,6 +7,7 @@ import { auditLogAdminRouter } from './modules/audit/auditLog.admin.routes.js';
 import { categoryAdminRouter } from './modules/catalog/category.admin.routes.js';
 import { categoryRouter } from './modules/catalog/category.routes.js';
 import { productAdminRouter } from './modules/catalog/product.admin.routes.js';
+import { stockAdjustmentAdminRouter } from './modules/catalog/stockAdjustment.admin.routes.js';
 
 // The root router, mounted under /api/v1 in app.js. It only decides the prefix
 // of each module; every module owns its endpoints in <entity>.routes.js and is
@@ -31,3 +32,5 @@ apiRouter.use('/admin/categories', categoryAdminRouter);
 apiRouter.use('/categories', categoryRouter);
 
 apiRouter.use('/admin/products', productAdminRouter);
+
+apiRouter.use('/admin/variants', stockAdjustmentAdminRouter);
