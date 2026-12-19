@@ -4,7 +4,7 @@ import {
   CATEGORY_NAME_MAX,
   CATEGORY_NAME_MIN,
 } from './category.constants.js';
-import { SLUG_MAX, SLUG_REGEX } from './slug.constants.js';
+import { slugSchema } from './slug.validation.js';
 import { paginationSchema } from '../../common/validators/paginationSchema.js';
 import { requiredString } from '../../common/validators/requiredString.js';
 
@@ -72,13 +72,7 @@ export const listCategoriesQuerySchema = z.object({
 });
 
 // GET /categories/:slug. The key must match the param name in the route.
-// A malformed slug is a 400 before any database work, like a malformed :id.
-// No trim or min: the regex already refuses spaces and an empty value. The
-// length is checked first, so a very long value gets a clear message.
+// The slug rules live in slug.validation.js (shared with products).
 export const slugParamsSchema = z.object({
-  slug: requiredString('Slug')
-    .max(SLUG_MAX, { error: `Slug must be at most ${SLUG_MAX} characters` })
-    .regex(SLUG_REGEX, {
-      error: 'Slug must be lowercase letters and digits joined by hyphens',
-    }),
+  slug: slugSchema('Slug'),
 });
