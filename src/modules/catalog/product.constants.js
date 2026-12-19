@@ -22,3 +22,17 @@ export const PRODUCT_ATTRIBUTE_VALUE_MAX = 100;
 // Variants sent in one create request. Keeps the body (and the transaction)
 // bounded; more variants can be added later one by one (P3-T04).
 export const PRODUCT_VARIANTS_MAX = 50;
+
+// The sort allow-list of the public product list (P3-T06): each name a client
+// may send in ?sort= and the $sort stage it means. One object serves both the
+// Zod enum (only these names pass, anything else is 400) and the service, so
+// the two can never drift apart. _id is the last key of each, as a
+// tie-breaker, so the order stays the same between pages.
+// Both price sorts use minPrice, the "from" price shown on the card, so the
+// order follows the number the shopper sees.
+export const PRODUCT_SORTS = Object.freeze({
+  newest: { createdAt: -1, _id: -1 },
+  price: { minPrice: 1, _id: 1 },
+  '-price': { minPrice: -1, _id: -1 },
+});
+export const DEFAULT_PRODUCT_SORT = 'newest';

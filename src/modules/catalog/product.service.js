@@ -7,6 +7,7 @@ import {
   AUDIT_ENTITY_TYPES,
 } from '../audit/auditLog.constants.js';
 import { Category } from './category.model.js';
+import { PRODUCT_SORTS } from './product.constants.js';
 import { Product } from './product.model.js';
 import { Variant } from './variant.model.js';
 import { createSlug } from './slug.service.js';
@@ -228,4 +229,154 @@ export const deleteProduct = async (actor, id) => {
       { session },
     );
   });
+};
+
+// The categories whose products may be listed. Hiding a category does not
+// touch its products (purchasable rule), so the list checks the category too.
+// - No ?category=: every active category. distinct() returns plain ObjectIds,
+//   ready for $in: Mongoose does not cast values inside an aggregation.
+// - ?category=<slug>: that category only, if it is active. Unknown or hidden
+//   -> [] -> an empty list (P3-T06: a filter narrows the list, an empty
+//   result is not an error, and a hidden category cannot be told apart from
+//   an unknown one). Served by the unique slug index. exists() answers
+//   { _id } or null without loading the whole category.
+const findListedCategoryIds = async (categorySlug) => {
+  if (categorySlug === undefined) {
+    return await Category.distinct('_id', { isActive: true });
+  }
+
+  const category = await Category.exists({
+    slug: categorySlug,
+    isActive: true,
+  });
+  return category ? [category._id] : [];
+};
+
+// The conditions one active variant must meet, from the price and stock
+// filters. They go in one $elemMatch, so the SAME variant must be in the price
+// range and (with inStock) have stock: without $elemMatch, a product with
+// variants at 1200 and 1500 would pass 1300-1400, one variant meeting each
+// bound (MongoDB Manual, "Query an Array of Embedded Documents").
+// Both price bounds share one object: a second "price" key would replace the
+// first. The values are already numbers (Zod), which matters here because
+// Mongoose does not cast an aggregation. Returns {} when no filter is sent.
+const buildVariantConditions = ({ minPrice, maxPrice, inStock }) => {
+  const conditions = {};
+
+  const price = {};
+  if (minPrice !== undefined) price.$gte = minPrice;
+  if (maxPrice !== undefined) price.$lte = maxPrice;
+  if (Object.keys(price).length > 0) conditions.price = price;
+
+  if (inStock) conditions.stock = { $gt: 0 };
+
+  return conditions;
+};
+
+// GET /products: one page of the products a shopper can buy.
+// A product is listed only if it is active, its category is active, and it
+// has at least one active variant. Price and stock live on the variants
+// (separate collection, P1-T08), so they are computed here at read time
+// instead of being copied onto the product (P3-T06: one source of truth, no
+// sync code in every write path). Returns data only; the controller builds
+// the "meta".
+// Filters (all optional, validated by listProductsQuerySchema): category
+// (slug), minPrice/maxPrice (piasters), inStock; sort is one of PRODUCT_SORTS.
+export const listActiveProducts = async ({
+  page,
+  limit,
+  category,
+  minPrice,
+  maxPrice,
+  inStock,
+  sort,
+}) => {
+  const skip = (page - 1) * limit;
+
+  const categoryIds = await findListedCategoryIds(category);
+  // No category can be listed (unknown or hidden slug, or none active): no
+  // product can match, so the aggregation is skipped.
+  if (categoryIds.length === 0) return { products: [], total: 0 };
+
+  // With price or stock filters: at least one active variant meets all of
+  // them. Without: at least one active variant (nothing to buy otherwise).
+  const variantConditions = buildVariantConditions({
+    minPrice,
+    maxPrice,
+    inStock,
+  });
+  const variantFilter =
+    Object.keys(variantConditions).length > 0
+      ? { $elemMatch: variantConditions }
+      : { $ne: [] };
+
+  const [result] = await Product.aggregate([
+    // First stage, so it can use an index and drop products before the
+    // costly lookup.
+    { $match: { isActive: true, categoryId: { $in: categoryIds } } },
+    // The product's active variants, with price and stock only. Served by the
+    // { productId, size, color } index (productId is its first key).
+    // The price and stock filters are NOT applied here: they would remove
+    // variants from this array, and the card's minPrice/maxPrice would then
+    // be computed from the matching variants only. They decide below whether
+    // the product is listed, without changing what it shows.
+    {
+      $lookup: {
+        from: Variant.collection.name,
+        localField: '_id',
+        foreignField: 'productId',
+        pipeline: [
+          { $match: { isActive: true } },
+          { $project: { price: 1, stock: 1 } },
+        ],
+        as: 'variants',
+      },
+    },
+    // No active variant (or none meeting the price/stock filters): the
+    // product is dropped.
+    { $match: { variants: variantFilter } },
+    // '$variants.price' is the array of the prices; $min/$max with one array
+    // operand walk through it. In stock = at least one active variant with
+    // stock above 0, so the highest stock is above 0.
+    {
+      $addFields: {
+        minPrice: { $min: '$variants.price' },
+        maxPrice: { $max: '$variants.price' },
+        inStock: { $gt: [{ $max: '$variants.stock' }, 0] },
+      },
+    },
+    // After $addFields, so the price sorts can use minPrice. No index can
+    // serve this sort (the fields are built inside the pipeline): the cost
+    // accepted with computing prices at read time.
+    { $sort: PRODUCT_SORTS[sort] },
+    // Both branches receive the same documents, so the total always matches
+    // the page. countDocuments could not do this: part of the filter (active
+    // variants) is computed inside the pipeline.
+    {
+      $facet: {
+        products: [
+          { $skip: skip },
+          { $limit: limit },
+          // An allow-list: aggregation results are plain objects, so the
+          // model's toJSON (which hides __v) does not run. variants stays
+          // out: public lists never show stock numbers.
+          {
+            $project: {
+              title: 1,
+              slug: 1,
+              // null when the product has no images.
+              image: { $first: '$images' },
+              minPrice: 1,
+              maxPrice: 1,
+              inStock: 1,
+            },
+          },
+        ],
+        total: [{ $count: 'count' }],
+      },
+    },
+  ]);
+
+  // $count returns nothing (not 0) when no product matches, so total is [].
+  return { products: result.products, total: result.total[0]?.count ?? 0 };
 };

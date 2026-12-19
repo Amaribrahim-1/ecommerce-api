@@ -6,6 +6,7 @@ import { userAdminRouter } from './modules/users/user.admin.routes.js';
 import { auditLogAdminRouter } from './modules/audit/auditLog.admin.routes.js';
 import { categoryAdminRouter } from './modules/catalog/category.admin.routes.js';
 import { categoryRouter } from './modules/catalog/category.routes.js';
+import { productRouter } from './modules/catalog/product.routes.js';
 import { productAdminRouter } from './modules/catalog/product.admin.routes.js';
 import { stockAdjustmentAdminRouter } from './modules/catalog/stockAdjustment.admin.routes.js';
 
@@ -30,6 +31,8 @@ apiRouter.use('/admin/audit-logs', auditLogAdminRouter);
 apiRouter.use('/admin/categories', categoryAdminRouter);
 
 apiRouter.use('/categories', categoryRouter);
+
+apiRouter.use('/products', productRouter);
 
 apiRouter.use('/admin/products', productAdminRouter);
 

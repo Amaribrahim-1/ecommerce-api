@@ -12,8 +12,13 @@ import {
   PRODUCT_TITLE_MAX,
   PRODUCT_TITLE_MIN,
   PRODUCT_VARIANTS_MAX,
+  PRODUCT_SORTS,
+  DEFAULT_PRODUCT_SORT,
 } from './product.constants.js';
 import { createVariantSchema } from './variant.validation.js';
+import { slugSchema } from './slug.validation.js';
+import { paginationSchema } from '../../common/validators/paginationSchema.js';
+import { positiveIntFromQuery } from '../../common/validators/positiveIntFromQuery.js';
 
 // Product and variant rules at the edge. The limits come from the constants
 // files, which the Product and Variant schemas read too, so the two never
@@ -176,3 +181,45 @@ export const updateProductSchema = z
   .refine((data) => Object.values(data).some((value) => value !== undefined), {
     error: 'Provide at least one field to update',
   });
+
+// GET /products (public). Every filter is optional. Express 5 uses the
+// "simple" query parser by default (Node's querystring): every value is a
+// string, a repeated key becomes an array (refused here, since a string is
+// expected), and there is no nested syntax such as price[gte]. So the params
+// are flat names; the parser is left as it is.
+export const listProductsQuerySchema = z
+  .object({
+    ...paginationSchema.shape,
+    // A category slug. Unknown or hidden -> an empty list, decided in the
+    // service; only a malformed slug is refused here.
+    category: slugSchema('Category').optional(),
+    // Integer piasters. At least 1 (the lowest possible price), so "" and 0
+    // are 400 instead of slipping through as 0 (Number("") is 0). To filter
+    // nothing, the client leaves the param out.
+    minPrice: positiveIntFromQuery('minPrice').optional(),
+    maxPrice: positiveIntFromQuery('maxPrice').optional(),
+    // "true" only. z.coerce.boolean() is not used: Boolean("false") is true
+    // (Zod docs), so ?inStock=false would filter. "false" would only be a
+    // second way to say "no filter", so it is refused, like isDefault: true
+    // on addresses. Turned into a real boolean for the service.
+    inStock: z
+      .literal('true', { error: 'inStock can only be true' })
+      .transform(() => true)
+      .optional(),
+    // Only the names in PRODUCT_SORTS; sort=password -> 400.
+    sort: z
+      .enum(Object.keys(PRODUCT_SORTS), {
+        error: `sort must be one of: ${Object.keys(PRODUCT_SORTS).join(', ')}`,
+      })
+      .default(DEFAULT_PRODUCT_SORT),
+  })
+  // Runs only when every field is valid (Zod skips refinements after a type
+  // error), and only when both prices are sent.
+  .refine(
+    ({ minPrice, maxPrice }) =>
+      minPrice === undefined || maxPrice === undefined || minPrice <= maxPrice,
+    {
+      error: 'minPrice cannot be greater than maxPrice',
+      path: ['minPrice'],
+    },
+  );
