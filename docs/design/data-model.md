@@ -108,7 +108,7 @@ Why a separate collection (full reasons go to `docs/02-decisions.md`):
 - A unique index on an array field only prevents duplicates **between different documents**, not inside one document (MongoDB manual, Unique Indexes). Embedded variants could not enforce "unique SKU and unique size+color inside one product" in the database.
 - Reducing stock is one conditional update on one document (`stock >= n`), which is atomic.
 - The cart, order items, inventory adjustments and audit log all point to one `variantId`.
-- Cost: the product list needs price range and in-stock info, so it uses an aggregation (or denormalized fields later, decided in P3-T06). Creating a product with variants writes to two collections, so it uses a transaction.
+- Cost: the product list needs price range and in-stock info, so it uses an aggregation (P3-T06: computed at read time, no denormalized fields on Product). Creating a product with variants writes to two collections, so it uses a transaction.
 
 ## ShippingZone (collection `shippingzones`)
 | Field | Type | Rules |

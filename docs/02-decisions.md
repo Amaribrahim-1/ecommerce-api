@@ -133,7 +133,7 @@ Full model: `docs/design/erd.md` (diagram) and `docs/design/data-model.md` (fiel
 
 - **Variant modeling: separate `variants` collection** (one document per SKU, with `productId`).
   - Why: (1) a unique index on an array only prevents duplicates **between documents**, so embedded variants could not enforce "unique SKU" and "unique size+color inside one product" in the database; (2) stock deduction is one atomic conditional update on one document (`stock >= n`); (3) cart, order items, inventory adjustments and audit entries all point to one `variantId`; (4) the product document stays small.
-  - Costs accepted: the product list needs price range and in-stock info, so it uses an aggregation (or denormalized fields, decided in P3-T06); creating a product with its variants writes to two collections, so it uses a transaction; the product page needs a second query.
+  - Costs accepted: the product list needs price range and in-stock info, so it uses an aggregation (P3-T06 kept the aggregation, no denormalized fields); creating a product with its variants writes to two collections, so it uses a transaction; the product page needs a second query.
   - Embedded was the valid alternative if read simplicity mattered more; then the code would have to guard both invariants.
 - **Address storage: embedded array in User**, with a maximum count (about 10) and per-address `_id`.
   - Why: bounded, always read with the user, never queried alone, ownership is implied by the parent (MongoDB manual uses exactly this "patron with addresses" pattern). The order keeps a **snapshot** copy, not a reference.
@@ -199,7 +199,8 @@ src/
     validators/              objectIdSchema.js, phone.js, paginationSchema.js,
                              requiredString.js (moved from users in P3-T01),
                              optionalText.js, clearableText.js (P3-T04, shared by
-                             catalog and addresses)
+                             catalog and addresses), positiveIntFromQuery.js
+                             (P3-T06, pagination and price filters)
     utils/                   buildMergePatchUpdate.js (PATCH body -> $set/$unset, P3-T03)
     email/                   sendEmail.js (the only file that talks to Resend, P2-T07)
     constants/               roles.js, governorates.js (P2-T09)
@@ -230,7 +231,8 @@ src/
                              stockAdjustment.validation.js, stockAdjustment.service.js,
                              stockAdjustment.controller.js,
                              stockAdjustment.admin.routes.js (P3-T05, mounted at
-                             /admin/variants)
+                             /admin/variants); product.routes.js (public,
+                             /products), slug.validation.js (P3-T06)
     ...
 scripts/                     seed and other scripts, outside src
 ```
@@ -564,7 +566,7 @@ Agreed with the learner (the mentor's suggestions, all seven accepted). The lear
 
 **Revisit in later tasks**
 - **P3-T05:** stock adjustments are variant code: they go in `variant.*` (or their own files) under the decision taken there.
-- **P3-T06:** if a denormalized min/max price is kept on the product, `createVariant` and `updateVariant` (price and `isActive`) must update it in the same transaction.
+- **P3-T06:** closed. The list computes prices at read time (no denormalized min/max price), so `createVariant` and `updateVariant` need no change.
 
 ### Inventory adjustments (P3-T05)
 Agreed with the learner (the mentor's suggestions; the four part-1 decisions accepted explicitly, the two part-2 decisions taken by the mentor when the learner asked them to finish the task). At the learner's request the mentor wrote the whole task, the comments and this section, and explained `$inc`, the read-modify-write race and the guards in `docs/current-task.md` and in the chat. Sources through Context7: MongoDB Manual ("Atomicity and Transactions": single-document atomicity, "include the expected current value in the update filter"; `$ne`: "This includes documents that do not contain the field"), Mongoose docs (`validation.html` "Update Validators Only Run For Some Operations": not `$inc`), Zod 4 docs (zod.dev/api: `z.enum()` with an enum-like object, `z.int()` safe-integer range). RFC 8259 section 6 (a JSON number has no leading `+`).
@@ -592,6 +594,44 @@ Agreed with the learner (the mentor's suggestions; the four part-1 decisions acc
 **Revisit in later tasks**
 - **P5-T02/T05:** order lines use the same conditional `$inc` (`stock: { $gte: quantity }`) inside the order's transaction, and write `variant.stock_adjusted` entries with `order_placed` / `order_cancelled` and `meta: { change, orderId }`. Those two reasons are added to `STOCK_REASONS` then, and the request body must accept the manual reasons only.
 - **P7-T03 (low-stock report)** reads `stock`; **P7-T05 (seed)** calls `adjustStock` with `initial_stock`.
+
+### Public product listing (P3-T06)
+Agreed with the learner (all the mentor's suggestions accepted: five for part 1, seven rules for part 2). Aggregation was new to the learner: the mentor taught each stage in `docs/current-task.md` on a restaurants/meals example; the learner wrote the validation, controller, routes, the `distinct` step and the first `$match`/`$lookup`; at the learner's request the mentor wrote the rest of `listActiveProducts`, all of part 2, the review fixes, the comments and this section. Sources through Context7: Mongoose docs (`api/model.html` `Model.aggregate()` and `queries.html` "Versus Aggregation": pipelines are not cast, results are plain objects; `Model.distinct()`), MongoDB Manual (`$lookup` concise correlated subquery (5.0+) and "Performance Considerations"; `$facet` "Behavior" and "Index Use"; `$count` "Behavior": no document for an empty input; `$min`/`$max` expression with one array operand; `$first` array expression (`null` for an empty or missing array); `$addFields`; projection inclusion/exclusion; "Query an Array of Embedded Documents" and `$elemMatch`), Express 5 API (`query parser` setting, default `"simple"`), Node.js `querystring.parse` (repeated keys become an array), Zod 4 docs (`z.coerce.boolean()` uses `Boolean(input)`, so `"false"` is `true`; `z.stringbool()`; `z.enum`, `z.literal`, `.refine` with `path`).
+
+**Endpoint: `GET /api/v1/products` (public, `catalog/product.routes.js`)**
+- Own public router file, mounted at `/products` next to `/categories`; no guard. Same split as categories (`product.routes.js` public, `product.admin.routes.js` staff); P3-T08 adds `/:slug` here.
+- Response `{ products }` + `meta` (P2-T05 convention). A card: `_id`, `title`, `slug`, `image` (first image or `null`), `minPrice`, `maxPrice` (always both, equal for one price), `inStock`. No stock numbers (what the public sees about stock is decided in P3-T08).
+
+**Price and stock: computed at read time (aggregation), not denormalized**
+- One aggregation on Product: `$match` (active product in a listable category) -> `$lookup` (the product's active variants, `price` and `stock` only) -> `$match` (at least one variant, or one meeting the filters) -> `$addFields` (`minPrice`, `maxPrice` from `'$variants.price'`; `inStock` = the highest stock `> 0`) -> `$sort` -> `$facet` (page with `$skip`/`$limit`/`$project`, and `$count`).
+- Why: one source of truth (the variant), so the list can never show an old price; no sync code. A copy on the product would have to be updated by `createProduct`, `createVariant`, `updateVariant` (price and `isActive`), `adjustStock` and, later, order placement and cancellation (P5); one forgotten path and the list lies silently. The catalog is small in the MVP. Denormalization is practised in P8-T03 (rating average).
+- Cost accepted: sorting (and the price sort above all) cannot use an index, because the fields are built inside the pipeline; every request reads the variants of every product that passes the first `$match`. Revisit (denormalized `minPrice`/`maxPrice`/`inStock` or a materialized view) if the catalog grows.
+- Rejected: denormalized `minPrice`/`maxPrice`/`inStock` on Product (simple indexed reads, five or more write paths to keep in sync, `inStock` changing with every order).
+
+**Rules**
+- **A product without an active variant is not listed:** nothing to buy and no price to show (the task: "considering only active variants"). Rejected: listing it with `minPrice: null` (an extra case for the client and for the price filter and sort).
+- **Inactive categories: their ids are read first** (`Category.distinct('_id', { isActive: true })`), then `$match` on `categoryId: { $in }` as the first stage, so it can use the `categoryId` index and drop products before the costly `$lookup`. Rejected: a second `$lookup` on categories (one more join per product, filtering later). Accepted: two round trips, and a category hidden between them can show for that one read.
+- **The total comes from `$facet`**, not `countDocuments`: part of the filter (active variants, price, stock) is computed inside the pipeline, and both `$facet` branches receive exactly the same documents. `$count` returns nothing for no input, so the service turns `[]` into `0`. Rejected: a second aggregation in `Promise.all` (the `$lookup` runs twice).
+- **The output is a `$project` allow-list**: aggregation results are plain objects, so the model's `toJSON` (which hides `__v`) does not run.
+- **Values in the pipeline must already have the right type**: Mongoose does not cast an aggregation (a string id would match nothing). The ids come from the database and the prices from Zod as numbers.
+
+**Filters and sort (part 2, all optional)**
+- **Express 5 "simple" query parser kept; flat names** (`minPrice`, `maxPrice`, not `price[gte]`). Every value is a string; a repeated key becomes an array and is refused by Zod (a string is expected). Rejected: the "extended" (`qs`) parser, which lets clients send nested objects nobody needs here.
+- **`category` (slug):** shape checked by `slugSchema` (malformed -> `400`). Unknown or hidden -> `200` with an empty list (a filter narrows the list; an empty result is not an error, and a hidden category cannot be told apart from an unknown one). The service skips the aggregation when no category can be listed. Rejected: `404`.
+- **`minPrice` / `maxPrice`:** integer piasters, at least `1` (`positiveIntFromQuery`), so `""` and `0` are `400` instead of slipping through as `0` (`Number("")` is `0`); `minPrice > maxPrice` -> `400` (`.refine`, path `minPrice`). To filter nothing, the client leaves the param out.
+- **Meaning of the price filter: at least one active variant priced inside the range**, checked with `$elemMatch` so the **same** variant meets both bounds. Without it, a product with variants at 1200 and 1500 would pass 1300-1400 (one element per bound). The filter runs **after** the `$lookup`, never inside it, so the card still shows `minPrice`/`maxPrice` of all active variants. Rejected: the product's min and max inside the range (hides a product that has a matching variant); filtering inside the `$lookup` (wrong card prices).
+- **`inStock` with a price range: the same variant** must be in the range and have stock (`stock: { $gt: 0 }` in the same `$elemMatch`): the shopper wants something they can buy at that price.
+- **`inStock` accepts `"true"` only** (`z.literal('true')`, turned into `true`). `z.coerce.boolean()` was rejected because `Boolean("false")` is `true`; `false` would only be a second way to say "no filter" (same idea as `isDefault: true` on addresses). Rejected: `z.stringbool()` with `false` meaning "no filter".
+- **`sort`: `newest` (default), `price`, `-price`**, from the `PRODUCT_SORTS` allow-list in `product.constants.js`: one object is both the Zod `z.enum` (anything else, for example `sort=password`, is `400`) and the `$sort` stage. **Both price sorts use `minPrice`**, the "from" price on the card. `_id` is the last key of each sort, as a tie-breaker, so pages stay stable.
+
+**Code**
+- `common/validators/positiveIntFromQuery.js`: moved out of `paginationSchema.js` (now used by pagination and the price filters).
+- `catalog/slug.validation.js`: `slugSchema(label)`, the client-side slug rule (`SLUG_MAX` + `SLUG_REGEX`), used by `slugParamsSchema` (categories) and `?category=`; P3-T08 uses it for `GET /products/:slug`. Products never import category files for it.
+- `product.service.js`: `findListedCategoryIds(categorySlug)` and `buildVariantConditions({ minPrice, maxPrice, inStock })` (private), `listActiveProducts(query)`.
+
+**Revisit in later tasks**
+- **P3-T07 (search):** `q` joins this pipeline. A `$match` with `$text` must be the **first** stage of an aggregation (to check in the MongoDB docs then); a regex on the title fits in the first `$match`. Either way the search must run before the `$lookup`.
+- **P3-T08:** the product page uses the same purchasable rule (active product, active category, active variants only) and `slugSchema`.
 
 ## Open (the learner decides during `/plan-task`)
 - Transactions versus compensating steps for order creation.

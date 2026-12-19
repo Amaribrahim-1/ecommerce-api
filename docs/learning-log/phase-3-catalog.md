@@ -395,3 +395,68 @@ The mentor explained the task in two parts (the adjustment endpoint; the initial
 - P5-T05 / P6-T04: cancellation restores stock with `$inc` and `order_cancelled`.
 - P3-T03 delete guard (stock `> 0` -> `409`) can now be satisfied: bring the stock to `0` with an adjustment.
 - P7-T03 reads `stock`; P7-T05 (seed) calls `adjustStock` with `initial_stock`.
+
+## 2026-12-19 - P3-T06 Public product listing: filter, sort, paginate
+
+The mentor explained the task in two parts (1 = the base list; 2 = filters and sort). The learner accepted the five part-1 decisions, then said the aggregation was new and asked to be taught each stage first: `docs/current-task.md` became a lesson (each stage's syntax on a restaurants/meals example, not the product pipeline), then "what is required" and "where in code". The learner wrote the `skip`, the `distinct` step (after a chat explanation of `distinct` vs `find().select()`), the first `$match` and most of the `$lookup` (the mentor fixed the syntax), then the validation, controller, routes file and the mount. At the learner's request the mentor wrote the rest of the pipeline, all of part 2, the review fixes, the comments and the docs. Decisions: `docs/02-decisions.md`, "Public product listing (P3-T06)".
+
+**The feature in one story**
+- A shopper opens the shop: `GET /api/v1/products` (no token) returns cards (title, first image, "from 1200 to 1500", in stock or not), newest first, 20 per page.
+- They narrow it: `?category=men-shoes&minPrice=130000&maxPrice=140000&inStock=true&sort=price`. P3-T07 adds `q` (search) to the same endpoint; P3-T08 opens one product by slug.
+
+**Concept 1: why an aggregation at all**
+- The card needs a price and "in stock", but both live on the variants, in another collection (P1-T08). `find` on Product cannot see them.
+- Two ways: compute them at read time (aggregation with `$lookup`), or keep a copy (`minPrice`, `maxPrice`, `inStock`) on the product. A copy must be updated by every write that touches a price, an `isActive` or a stock (five paths today, orders later); one forgotten path and the list lies. So: computed at read time. The cost: the price sort cannot use an index.
+
+**Concept 2: what an aggregation is**
+- A pipeline: an array of stages. Each stage receives the documents of the previous one, changes them, and passes them on. Order matters.
+- `await Model.aggregate([...])` returns an array of **plain objects**, not Mongoose documents: no `toJSON` (so `__v` is not hidden by the model), no virtuals.
+- Mongoose does **not cast** a pipeline: an id written as a string matches nothing; values must already have the right type.
+- Inside a stage, a key starting with `$` is a MongoDB stage or operator (`$match`, `$min`); a string value starting with `$` means "the value of this field" (`'$images'`); `'$variants.price'` on an array of objects gives the array of the prices (`[120000, 150000]`). A plain string (`'count'`, `'variants'` in `as`) is a name we chose.
+
+**Concept 3: the stages, in the order the list uses them**
+1. `Category.distinct('_id', { isActive: true })` (before the pipeline): the values of one field, as a plain array (`[A, C]`), ready for `$in`. `find().select('_id')` returns documents (`[{ _id: A }]`), which `$in` cannot use.
+2. `$match`: the same filter as `find`. First, so it can use an index and drop products early.
+3. `$lookup`: the join. `from` (the collection name, `Variant.collection.name`), `localField: '_id'` = `foreignField: 'productId'`, an inner `pipeline` (active variants, `price` and `stock` only), `as: 'variants'`. A product without a match gets `[]`, it does not disappear by itself.
+4. `$match` again: anywhere in the pipeline; here on the joined array (no index possible).
+5. `$addFields`: adds computed fields and keeps the rest. `$min`/`$max` with one array operand walk through the array; `$gt: [a, b]` is `a > b`, and `a` can itself be an expression.
+6. `$sort`: `-1` descending, `1` ascending; `_id` last as a tie-breaker.
+7. `$facet`: the same documents go into two independent branches: `products` (`$skip`, `$limit`, `$project`) and `total` (`$count`). The result is **one** document: `[{ products: [...], total: [{ count: 37 }] }]`, hence `const [result] = ...`.
+8. `$count: 'count'` counts the documents and puts the number in a field we named `count`. With no input it returns **nothing**, so `total` is `[]` and the service turns it into `0`.
+9. `$project`: only the listed fields come out (`_id` by default). `1` keeps a field; `image: { $first: '$images' }` makes a new one (`null` when there are no images). Include (`1`) and exclude (`0`) cannot be mixed, except `_id: 0`.
+
+**Concept 4: filters (part 2)**
+- Express 5 "simple" query parser: every value is a string, a repeated key becomes an array (`?a=1&a=2`), no nested keys (`price[gte]` stays a literal key name). Hence flat names, and Zod checks every value.
+- Zod on query strings: `z.coerce.number()` turns `""` into `0` (so `.min(1)` makes `""` a `400`); `z.coerce.boolean()` turns `"false"` into `true` (so `inStock` uses `z.literal('true')`); `z.enum` is the allow-list for `sort`; `.refine` with `path` compares two fields (`minPrice <= maxPrice`).
+- Two different `minPrice`: the **query param** (the filter, a number from Zod, used in `$elemMatch` against each variant's `price`, built in JS before the pipeline runs) and the **computed field** (the card's lowest price, from `$addFields`). `$facet` computes nothing; it only splits the final documents into a page and a count.
+- `$elemMatch`: the same array element must meet every condition. Without it, `{ 'variants.price': { $gte: 1300, $lte: 1400 } }` accepts variants at 1200 and 1500 (one element per condition).
+- The filter runs after the `$lookup`, not inside it: inside, it would remove variants from the array and the card would show the wrong price range.
+- The pipeline is a JS array and its filters are JS objects, so they are built with `if` (`buildVariantConditions`). Both price bounds go into one `price` object; writing `price` twice would replace the first.
+- `PRODUCT_SORTS`: one object is both the Zod allow-list and the `$sort` stage.
+
+**Review (`/review-task`, 2026-12-19): "Ready" after small fixes by the mentor**
+- No bug found; all acceptance criteria are covered by the code (the learner confirms them in Postman, list below).
+- `findListedCategoryIds` used `findOne().select('_id')`; now `Category.exists()`, which answers `{ _id }` or `null` without loading the document (same as `createVariant`).
+- When no category can be listed (unknown or hidden slug, or none active), the service now returns `{ products: [], total: 0 }` without running the aggregation.
+- Prettier formatting applied to `product.validation.js` and `product.service.js`.
+- Docs that still said "decided in P3-T06" (`02-decisions.md` P1-T08 and P3-T04 sections, `data-model.md`) now state the decision.
+- Considered, not done: a compound index `{ categoryId, isActive }` (the `categoryId` index already narrows the first `$match`; revisit with real data); denormalized prices (rejected, see decisions).
+
+**Verification**
+- Mentor: ESLint and Prettier clean; the query schema checked with `safeParse` in node: `{}` (defaults `page 1`, `limit 20`, `sort newest`), a full valid query (numbers coerced, `inStock: true`), `minPrice > maxPrice`, `maxPrice=`, `minPrice=0`, `1.5`, `abc`, `inStock=false`, `sort=password`, `category=Men Shoes`, a repeated `category` (array): all `400` with the right message. `slugParamsSchema` still works. **Nothing was run against the database**: the aggregation itself is untested.
+- Learner, still to confirm in Postman (`GET /api/v1/products`, no token):
+  - Data: product A active, two active variants (120000 and 150000), one with stock from `initial_stock`; product B hidden; product C in a hidden category; product D whose variants are all hidden.
+  - Only A appears, `minPrice` 120000, `maxPrice` 150000, `inStock: true`, `image` the first image (or `null`), no `__v`, no `variants`. `meta` follows P2-T05; `page=2&limit=1` works; `limit=0` -> `400`.
+  - `?category=<A's category slug>` -> A only; a hidden or unknown slug -> `products: []`, `total: 0`; `?category=Bad Slug` -> `400`.
+  - `?minPrice=130000&maxPrice=140000` -> A does **not** appear; `?minPrice=140000` -> A appears; `?minPrice=200000&maxPrice=100000` -> `400`.
+  - `?inStock=true` -> only products with an active variant in stock; with a price range, the in-stock variant must be the one in the range.
+  - `?sort=price` cheapest first, `?sort=-price` most expensive first (both by `minPrice`); `?sort=password` -> `400`.
+  - Recheck P3-T03: a deactivated product is gone from this list.
+
+**Concepts learned**
+- Aggregation pipeline and stage order; `Model.aggregate()` (plain objects, no casting); `distinct`; `$match`, `$lookup` (concise correlated subquery), `$addFields`, `$min`/`$max` on arrays, `$gt` as an expression, `$sort` with a tie-breaker, `$facet`, `$skip`/`$limit`, `$count` on empty input, `$project` and `$first`; `"$field"` references; `$elemMatch` vs conditions on different array elements; denormalization vs computing at read time; Express 5 query parser; Zod coercion traps (`""` -> `0`, `"false"` -> `true`), `z.literal`, `z.enum` from an object's keys, `.refine` with `path`; array destructuring of a one-document result.
+
+**Impact on other tasks**
+- P3-T07: `q` is added to this pipeline, before the `$lookup` (a `$text` match must be the first stage: check the docs then).
+- P3-T08: the product page reuses the purchasable rule and `slugSchema`; it decides what the public sees about stock.
+- P4/P5: the cart, quote and order check the same three flags (variant, product, category) on each line.
