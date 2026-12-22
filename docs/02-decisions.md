@@ -600,7 +600,7 @@ Agreed with the learner (all the mentor's suggestions accepted: five for part 1,
 
 **Endpoint: `GET /api/v1/products` (public, `catalog/product.routes.js`)**
 - Own public router file, mounted at `/products` next to `/categories`; no guard. Same split as categories (`product.routes.js` public, `product.admin.routes.js` staff); P3-T08 adds `/:slug` here.
-- Response `{ products }` + `meta` (P2-T05 convention). A card: `_id`, `title`, `slug`, `image` (first image or `null`), `minPrice`, `maxPrice` (always both, equal for one price), `inStock`. No stock numbers (what the public sees about stock is decided in P3-T08).
+- Response `{ products }` + `meta` (P2-T05 convention). A card: `_id`, `title`, `slug`, `image` (first image or `null`), `minPrice`, `maxPrice` (always both, equal for one price), `inStock`. No stock numbers (same rule on the product page, P3-T08).
 
 **Price and stock: computed at read time (aggregation), not denormalized**
 - One aggregation on Product: `$match` (active product in a listable category) -> `$lookup` (the product's active variants, `price` and `stock` only) -> `$match` (at least one variant, or one meeting the filters) -> `$addFields` (`minPrice`, `maxPrice` from `'$variants.price'`; `inStock` = the highest stock `> 0`) -> `$sort` -> `$facet` (page with `$skip`/`$limit`/`$project`, and `$count`).
@@ -626,12 +626,12 @@ Agreed with the learner (all the mentor's suggestions accepted: five for part 1,
 
 **Code**
 - `common/validators/positiveIntFromQuery.js`: moved out of `paginationSchema.js` (now used by pagination and the price filters).
-- `catalog/slug.validation.js`: `slugSchema(label)`, the client-side slug rule (`SLUG_MAX` + `SLUG_REGEX`), used by `slugParamsSchema` (categories) and `?category=`; P3-T08 uses it for `GET /products/:slug`. Products never import category files for it.
+- `catalog/slug.validation.js`: `slugSchema(label)`, the client-side slug rule (`SLUG_MAX` + `SLUG_REGEX`), used by `?category=` and by `slugParamsSchema` (moved here in P3-T08, for `GET /categories/:slug` and `GET /products/:slug`). Products never import category files for it.
 - `product.service.js`: `findListedCategoryIds(categorySlug)` and `buildVariantConditions({ minPrice, maxPrice, inStock })` (private), `listActiveProducts(query)`.
 
 **Revisit in later tasks**
 - **P3-T07 (search), done:** `$search` is the first stage of this pipeline when `q` is sent, and `sort` has a fourth value, `relevance`, which is the default with `q`. See "Product search (P3-T07)".
-- **P3-T08:** the product page uses the same purchasable rule (active product, active category, active variants only) and `slugSchema`.
+- **P3-T08, done:** the product page follows the same purchasable rule as this list. See "Product page and staff product reads (P3-T08)".
 
 ### Product search (P3-T07)
 Agreed with the learner in chat: they accepted the search rules (title only, 1 to 100 characters), delegated the choice of the search tool to the mentor ("see which is better and do it"), and asked the mentor to implement the relevance sort with both proposed rules. At the learner's request the mentor wrote all the code, comments and this section. Sources through Context7 and mongodb.com/docs: MongoDB Manual ("Text Search": `$search` is recommended over `$text`; `$meta` `searchScore`; `$sort`; `$match` "Filter Data on Atlas"; `$facet` "Behavior"), MongoDB Search docs (`$search`, `compound`, `text`, `autocomplete`, "Query Performance", "What is a search score?"), Mongoose docs (`guide.html` `autoSearchIndex`; `atlas-search.html`) and the installed Mongoose 9.12.3 source (`Model.init`), Zod 4 docs (`.refine` with `path`, `.transform`).
@@ -673,8 +673,51 @@ Agreed with the learner in chat: they accepted the search rules (title only, 1 t
 **Impact on later tasks**
 - P3-T08 (staff list) has no search in its scope. If one is added, `buildSearchStages` can be reused.
 
+### Product page and staff product reads (P3-T08)
+Agreed with the learner (the mentor's suggestions, all six accepted). The learner moved `slugParamsSchema`, wrote the public controller and route and the first versions of the three service functions; at the learner's request the mentor finished the functions, wrote the staff query schema, the staff controllers and routes, the review fixes, the comments and this section. Sources through Context7: Mongoose docs (`populate.html`: "Population" (the id is replaced by the document from a separate query), "Query conditions and other options" (`match` does not filter the parent; the path becomes `null`); virtuals are not in `toJSON()` by default), MongoDB Manual (`cursor.sort()` "Sort Consistency"; `cursor.skip()` "Using `skip()` with `sort()`"), Zod 4 docs (`z.stringbool()` and its `truthy`, `falsy` and `case` options).
+
+**Two views of one product**
+
+| | Shopper: `GET /products/:slug` | Staff: `GET /admin/products`, `GET /admin/products/:id` |
+|---|---|---|
+| Found by | slug (a readable link) | id (like PATCH and DELETE) |
+| Hidden product or hidden category | `404` | shown with `isActive: false` |
+| Hidden variants | left out | shown with `isActive: false` |
+| Stock | `inStock` per variant | the exact number |
+| Fields | an allow-list, written one by one | the whole document (no `__v`) |
+
+- **Two functions, not one with an `isStaff` flag:** with a flag, one wrong `if` would send staff data to shoppers. Staff responses show the whole document, as for categories (P3-T01).
+- In both views the category comes back as `category` (not `categoryId`), and the variants are inside the product.
+
+**Public page (`getActiveProductBySlug`)**
+- **Stock: `inStock` per variant, no number.** It answers the shopper's question ("can I buy it?") with the same word as the list, and hides how much we sell (a number read every day shows the sales). A field can be added later without breaking a client; removing one breaks it. A variant with stock `0` stays visible with `inStock: false`. Rejected for now: "only N left" under a threshold (needs a rule for the threshold; can be added after the MVP); the exact number.
+- **An active product without any active variant -> `404`:** one rule for the whole store: what is not in the list does not open by its link. Rejected: `200` with `variants: []` (a page without a price or a size, and two rules for one product).
+- **One `404` and one message** ("Product not found") for an unknown slug, a hidden product, a hidden category and no active variant, so a shopper cannot find out that something is hidden. A malformed slug is `400`.
+- **`populate` for the category and one query for the variants, not an aggregation:** it is one product, so there is nothing to sort or filter by price (the reason the list needs a pipeline). Three small reads, each served by an existing index. Accepted: the reads are not one snapshot, so a change made between them can show for that one request.
+- **`populate` with `match: { isActive: true }`:** a hidden category does not remove the product; the path becomes `null`. So the service must check it (`!product?.categoryId`).
+- The variant `_id` is in the response, because the cart needs it (P4-T02). The SKU is not (not in the task; the cart shows it).
+
+**Staff reads (`getStaffProduct`, `listStaffProducts`)**
+- **The list returns all the variants of each product**, with SKU and exact stock: staff see that size 42 is sold out without opening every product, and the task asks for it. Rejected: a summary (number of variants, total stock): a total of 50 can hide four empty sizes.
+- **Variants of a page: one query with `$in`, then grouped in JavaScript.** A query per product would be the **N+1 problem** (20 products = 20 queries, 100 = 100). Rejected: an aggregation with `$lookup` (Mongoose does not cast its values, so the `categoryId` text from the URL would need converting by hand); a virtual populate (virtuals are not in `toJSON()` unless enabled on the schema, which would change every response that holds a product).
+- **No `match` on the category**, and its `isActive` is returned: a hidden category explains why an active product is missing from the store.
+- **Filters:** `isActive` (`true` or `false`; left out = both) and `categoryId`. `isActive` is about the product only. An unknown `categoryId` gives `200` with an empty list (P3-T06 rule), a malformed one `400`. `categoryId`, not the slug as in the public list: it is the name staff already send on create and edit, and it needs no extra query.
+- **`isActive` uses `z.stringbool()`** limited to exactly `"true"` and `"false"` (by default it also accepts `yes`, `1`, `on`, ...). `z.coerce.boolean()` was rejected again: `"false"` would become `true`. The public `inStock` accepts `"true"` only, because there `false` has no meaning of its own.
+- Pagination and order: the P2-T05 convention (`-createdAt -_id`, `meta`).
+- **Known and accepted:** no index serves the `createdAt` sort, so MongoDB sorts the products in memory. Fine for a small catalog read by a few staff; add `{ createdAt: -1, _id: -1 }` if it grows.
+
+**Code**
+- `slugParamsSchema` moved from `category.validation.js` to `slug.validation.js`: products and categories both use it, and products never import category files for a slug rule.
+- `toStaffProduct(product, variants)` and `STAFF_CATEGORY_FIELDS` (private, `product.service.js`): one shape for the staff list and the single product.
+
+**Impact on later tasks**
+- P4-T02 (cart) receives the variant `_id` shown here and checks the same three flags (variant, product, category).
+- P7-T03 (low-stock report) stays its own endpoint: the staff list shows stock but does not filter or sort by it.
+- P8-T01/T02 (brands, subcategories) add fields to both views; the public one only when written into its allow-list.
+
 ## Open (the learner decides during `/plan-task`)
 - Transactions versus compensating steps for order creation.
+- Subfolders inside `catalog` (promised for the end of Phase 3, P3-T04): it now has 26 files. The mentor suggests staying flat, since the file prefix already gives every file one obvious home.
 
 ## Libraries
 **In scope (verify the latest version before using):** `express`, `mongoose`, `zod`, `jsonwebtoken`, `bcrypt` (or `bcryptjs`), `helmet`, `cors`, `express-rate-limit`, `dotenv` (or Node's `--env-file`), `morgan`, `slugify`, `resend`, `nodemon` (or `node --watch`), ESLint, Prettier.

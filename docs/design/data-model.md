@@ -102,7 +102,7 @@ Indexes: `sku` unique; `{ productId, size, color }` **unique** (no two variants 
 
 Variants are added and edited one by one under their product (P3-T04): a new variant writes `variant.created` (initial price), a price change writes `variant.price_changed` (before/after); size, color and `isActive` changes are not audited.
 
-**Purchasable** (used by cart, quote and order): `variant.isActive` **and** its `product.isActive` **and** the product's `category.isActive`. Deactivating a product or category does not touch its variants; the check reads all three. Never copy `isActive` down to the variants, or two flags can disagree.
+**Purchasable** (used by the public list and product page, and later by cart, quote and order): `variant.isActive` **and** its `product.isActive` **and** the product's `category.isActive`. Deactivating a product or category does not touch its variants; the check reads all three. Never copy `isActive` down to the variants, or two flags can disagree.
 
 Why a separate collection (full reasons go to `docs/02-decisions.md`):
 - A unique index on an array field only prevents duplicates **between different documents**, not inside one document (MongoDB manual, Unique Indexes). Embedded variants could not enforce "unique SKU and unique size+color inside one product" in the database.

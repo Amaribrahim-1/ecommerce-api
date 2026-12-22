@@ -558,3 +558,95 @@ The same four products are used below:
 **Impact on other tasks**
 - P3-T08: no search in its scope; `buildSearchStages` can be reused if the staff list needs one.
 - Any later change to how a product is hidden must keep the `$match` after `$search`: the search index knows only titles, not what is active.
+
+## 2026-12-22 - P3-T08 Product detail by slug and staff product list
+
+The learner had never used `populate` and said they did not know how to do this task at all. They wrote a first version of each of the three functions, moved the slug schema and wrote the public controller and route; the mentor reviewed each attempt, then finished the functions at the learner's request and explained them. This entry is written so it can be reread from zero. Decisions: `docs/02-decisions.md`, "Product page and staff product reads (P3-T08)".
+
+**The feature in one story**
+- A shopper likes the "Air Runner" card and clicks it: `GET /api/v1/products/air-runner`. They see the sizes and colors, the price of each, and which are in stock, then choose one. The `_id` of that variant is what goes into the cart (P4-T02).
+- A catalog manager hid a product yesterday and wants it back. The public list hides it from them too, so they need their own reads: `GET /api/v1/admin/products` and `GET /api/v1/admin/products/:id`, which show everything.
+
+**Concept 1: one product, two views**
+- The database holds one product. The API shows two versions: the **public** one (only what a shopper may know) and the **internal** one (everything).
+- Shopper: we **write the fields that go out**, one by one (an allow-list). If someone adds `costPrice` to the model next month, it does not leak. The opposite, "send everything and delete the secret fields", leaks each time somebody forgets.
+- Staff: the whole document, because they are meant to see it.
+- For something hidden, a shopper gets the same `404` and message as for something that never existed. A different answer ("this product is hidden") would already tell them it is there.
+
+**Concept 2: `populate`**
+- A product does not hold its category, only its id: `{ title: "Air Runner", categoryId: "c1" }`. Like having a phone number without the name.
+- `populate` means "this id belongs to a document in another collection: fetch it and put it in place of the id". After it: `categoryId: { name: "Men Shoes", slug: "men-shoes" }`. Only the result changes, never the database.
+- It knows where to look from `ref: 'Category'` in the Product model.
+- The options: `path` = which field holds the id; `select` = which fields of the category to bring; `match` = bring it only if it meets this condition.
+- **The trap:** `match` does **not** remove the product. With a hidden category the product comes back with `categoryId: null`. Without a check, a product that should be hidden is shown. So one line covers three cases: `if (!product?.categoryId)` = no such slug (`product` is `null`), a hidden product (the filter has `isActive: true`, so also `null`), a hidden category (`product` is there, `categoryId` is `null`).
+
+**Concept 3: why the category uses `populate` and the variants do not**
+- Look at **who stores the id**. The product stores `categoryId`, so there is an id to replace. The product stores nothing about its variants; each variant stores `productId`. So we ask the variants: "who has my `_id` in `productId`?" -> `Variant.find({ productId: product._id })`.
+
+**Concept 4: the N+1 problem and `$in`**
+- The staff list shows 20 products with their variants. The first idea, a loop with one query per product, sends 20 queries (100 for `limit=100`). One query for the list + N for its items = **N+1**. Like going back to the supermarket once per item on the list.
+- The fix: write the whole list, go once, then share out what you brought.
+  1. `products.map((product) => product._id)` -> `[p1, p2]`.
+  2. `Variant.find({ productId: { $in: [p1, p2] } })`: every variant whose `productId` is **one of** these. They come back mixed in one array.
+  3. For each product, `variants.filter(...)` keeps its own. No `await` here: everything is already in memory.
+- Only the ids of **this page**: `Variant.find()` with no filter gives the right answer too, but reads every variant of the store to show 20 products.
+- `populate` on a list does the same for the categories by itself: one query for all of them.
+
+**Concept 5: `true`, `false` and "not sent"**
+- `isActive` in the list has three states: `true` (active only), `false` (hidden only), `undefined` (not sent: both).
+
+| Sent | Should filter? | `if (isActive)` | `if (!isActive)` | `if (isActive !== undefined)` |
+|---|---|---|---|---|
+| `true` | yes | yes | **no** | yes |
+| `false` | yes | **no** | yes | yes |
+| nothing | no | no | **yes** | no |
+
+- The rule: when `false` or `0` is a real value, do not ask "is it true?", ask "is it there?".
+- Before that, the value arrives from the URL as **text**, and `Boolean("false")` is `true` (any non-empty text is). `z.stringbool()` translates the word into the boolean it means.
+- `.pipe(next)` in Zod = "give what came out of this check to the next one": first "is it text?", then "does it look like an id?". Each step has its own clear message.
+
+**Mistakes worth remembering (most of them give a wrong answer, not an error)**
+
+| Written | What happens | Right |
+|---|---|---|
+| `Variant.findOne(...)` for "the variants" | one document, not an array, so `.length` is `undefined` | `find` |
+| `variants.length < 0` | never true: the smallest length is 0 | `=== 0` |
+| `ensureActiveCategory(...)` without `await` | the code goes on without the answer, and an error in it is caught by nobody | `await` it (here `populate` replaced it: that function answers `409` with staff wording) |
+| `Variant.findMany(...)` | not a Mongoose function: `500` | `find` |
+| `variant.productId === product._id` | always `false`: two objects, even with the same id inside; every product shows `variants: []` | `.equals()` |
+| `{ ...product }` on a Mongoose document | copies Mongoose's internals (`$__`, `_doc`), not the title | `product.toJSON()` first |
+| `products.toJSON()` | an array has no `toJSON` | on each product, inside `map` |
+| `$in: { ids }` | the braces make an object; `$in` needs an array | `$in: ids` |
+| `Promise.all([await a, await b])` | the first `await` finishes before the second query starts, so they are not parallel | no `await` inside the array |
+| a function reading `{ categoryId }` when the route param is `:id` | `undefined`, so every request is a `404` | the same name in the route, the schema and the function |
+
+**Reading one new line**
+- `const { categoryId: category, ...productFields } = product.toJSON();` = take `categoryId` out and call it `category`; put all the other fields in `productFields`.
+
+**Why every list needs a `sort`**
+- MongoDB promises no order without one. With pages, a product could then appear on two pages and another on none. The newest first, and `_id` last to decide between two products with the same time (the MongoDB Manual asks for one unique field in a sort used with `skip`).
+
+**Review (`/review-task`, 2026-12-22): "Ready" after small fixes by the mentor**
+- No bug found in the final code.
+- The staff shape was written twice (list and single product): now one helper, `toStaffProduct`, and one constant for the category fields, so the two can never differ.
+- Two old comments fixed: `product.routes.js` still said "P3-T08 adds /:slug", and `slugParamsSchema` was described as for categories only.
+- Considered, not done: an index on `createdAt` for the staff list (small catalog, few readers); search in the staff list (not in the task; `buildSearchStages` can be reused).
+
+**Verification**
+- Mentor: ESLint and Prettier clean. Full requests sent through the real app (routes, token guard, Zod, services, Mongoose queries and `populate`), with the collections replaced by arrays in memory: every acceptance criterion passed, including one message for the four `404` cases, `isActive=false`, pages, and `401`/`403`/`404`/`400` on the staff routes; the staff list sent one variants query and one category query for the whole page. **Nothing was run against the real database.**
+- Learner, still to confirm in Postman:
+  - `GET /products/<slug>` without a token -> `200`, active variants only, `inStock`, no `stock`, no `sku`, no `isActive`.
+  - Hide one variant -> it disappears from the page. A variant with stock 0 stays, `inStock: false`.
+  - Hide the product -> `404`, and it is gone from `GET /products` and from the search too (recheck of P3-T03). Show it again and hide its category -> `404`. Unknown slug -> `404`. `/products/Air Runner!` -> `400`.
+  - `GET /admin/products` as admin or catalog manager -> hidden products included, each with its own variants and stock. `isActive=false`, `isActive=true`, `categoryId=<id>`, `limit=1` (check `meta.total`), `isActive=abc` -> `400`.
+  - `GET /admin/products/<id>` of a hidden product -> `200`; an unknown id -> `404`.
+  - Both staff routes: no token -> `401`; customer or order operator -> `403`.
+
+**Concepts learned**
+- Public vs internal representation; allow-list; `populate` (`path`, `select`, `match` and its `null`); which side stores the reference; N+1, `$in` and grouping in memory; comparing ObjectIds; Mongoose document vs plain object (`toJSON`); three-state filters; `z.stringbool()` and `.pipe()`; `Promise.all` without inner `await`; stable sorting for pages; renaming and rest in destructuring.
+
+**To study next:** Mongoose "Populate" (the first page and "Query conditions and other options"), then try to rewrite `listStaffProducts` from an empty function, without looking.
+
+**Impact on other tasks**
+- P4-T02: the cart receives the variant `_id` from this page and must check the same three flags again (variant, product, category): the page may have been opened an hour ago.
+- Phase 3 is complete.

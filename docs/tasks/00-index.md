@@ -56,7 +56,7 @@ These apply to every task, so the task files do not repeat them.
 | [x] | P3-T05 | Inventory adjustments (including initial stock) | P3-T04 |
 | [x] | P3-T06 | Public product listing: filter, sort, paginate | P3-T04 |
 | [x] | P3-T07 | Product search | P3-T06 |
-| [ ] | P3-T08 | Product detail by slug and staff product list | P3-T06 |
+| [x] | P3-T08 | Product detail by slug and staff product list | P3-T06 |
 
 ## Phase 4: Cart, shipping, coupons, quote (`phase-4-cart-and-pricing.md`)
 | | ID | Task | Depends on |
