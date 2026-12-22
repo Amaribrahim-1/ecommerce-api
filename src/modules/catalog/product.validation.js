@@ -9,11 +9,13 @@ import {
   PRODUCT_DESCRIPTION_MAX,
   PRODUCT_IMAGES_MAX,
   PRODUCT_IMAGE_URL_MAX,
+  PRODUCT_SEARCH_MAX,
   PRODUCT_TITLE_MAX,
   PRODUCT_TITLE_MIN,
   PRODUCT_VARIANTS_MAX,
   PRODUCT_SORTS,
   DEFAULT_PRODUCT_SORT,
+  DEFAULT_SEARCH_SORT,
 } from './product.constants.js';
 import { createVariantSchema } from './variant.validation.js';
 import { slugSchema } from './slug.validation.js';
@@ -190,6 +192,17 @@ export const updateProductSchema = z
 export const listProductsQuerySchema = z
   .object({
     ...paginationSchema.shape,
+    // The search text (P3-T07). Empty or only spaces -> 400, like an empty
+    // minPrice: to search for nothing, the client leaves the param out. The
+    // characters are not restricted: $search reads the text as words, never as
+    // a regex pattern.
+    q: requiredString('q')
+      .trim()
+      .min(1, { error: 'q cannot be empty' })
+      .max(PRODUCT_SEARCH_MAX, {
+        error: `q must be at most ${PRODUCT_SEARCH_MAX} characters long`,
+      })
+      .optional(),
     // A category slug. Unknown or hidden -> an empty list, decided in the
     // service; only a malformed slug is refused here.
     category: slugSchema('Category').optional(),
@@ -206,12 +219,14 @@ export const listProductsQuerySchema = z
       .literal('true', { error: 'inStock can only be true' })
       .transform(() => true)
       .optional(),
-    // Only the names in PRODUCT_SORTS; sort=password -> 400.
+    // Only the names in PRODUCT_SORTS; sort=password -> 400. No .default()
+    // here: the default depends on q, and a field cannot see another field.
+    // The .transform() at the end fills it in.
     sort: z
       .enum(Object.keys(PRODUCT_SORTS), {
         error: `sort must be one of: ${Object.keys(PRODUCT_SORTS).join(', ')}`,
       })
-      .default(DEFAULT_PRODUCT_SORT),
+      .optional(),
   })
   // Runs only when every field is valid (Zod skips refinements after a type
   // error), and only when both prices are sent.
@@ -222,4 +237,18 @@ export const listProductsQuerySchema = z
       error: 'minPrice cannot be greater than maxPrice',
       path: ['minPrice'],
     },
-  );
+  )
+  // Without a search there is no score to sort by. Refused instead of being
+  // ignored, so the client learns about the mistake.
+  .refine(({ q, sort }) => sort !== 'relevance' || q !== undefined, {
+    error: 'sort=relevance needs a search text (q)',
+    path: ['sort'],
+  })
+  // The sort the client asked for always wins. Otherwise: best match first
+  // when searching, newest first when browsing. The service always gets a sort.
+  .transform((query) => ({
+    ...query,
+    sort:
+      query.sort ??
+      (query.q === undefined ? DEFAULT_PRODUCT_SORT : DEFAULT_SEARCH_SORT),
+  }));

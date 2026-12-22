@@ -7,7 +7,7 @@ import {
   AUDIT_ENTITY_TYPES,
 } from '../audit/auditLog.constants.js';
 import { Category } from './category.model.js';
-import { PRODUCT_SORTS } from './product.constants.js';
+import { PRODUCT_SEARCH_INDEX, PRODUCT_SORTS } from './product.constants.js';
 import { Product } from './product.model.js';
 import { Variant } from './variant.model.js';
 import { createSlug } from './slug.service.js';
@@ -273,6 +273,31 @@ const buildVariantConditions = ({ minPrice, maxPrice, inStock }) => {
   return conditions;
 };
 
+// The stages for ?q=. A title matches if at least one of the two finds it:
+// text (whole words, singular or plural) or autocomplete (the beginning of a
+// word). Several words: any of them is enough ("air runner" also finds
+// "Air Max").
+// $search gives every product a score (how well it matches), kept beside the
+// document, not in it. $meta copies it into a normal field, so sort=relevance
+// is a $sort on a field like the others. Only in this function, because
+// $meta: 'searchScore' fails in a query without $search (MongoDB Manual,
+// "$meta").
+const buildSearchStages = (q) => [
+  {
+    $search: {
+      index: PRODUCT_SEARCH_INDEX,
+      compound: {
+        should: [
+          { text: { query: q, path: 'title' } },
+          { autocomplete: { query: q, path: 'title' } },
+        ],
+        minimumShouldMatch: 1,
+      },
+    },
+  },
+  { $addFields: { searchScore: { $meta: 'searchScore' } } },
+];
+
 // GET /products: one page of the products a shopper can buy.
 // A product is listed only if it is active, its category is active, and it
 // has at least one active variant. Price and stock live on the variants
@@ -280,11 +305,13 @@ const buildVariantConditions = ({ minPrice, maxPrice, inStock }) => {
 // instead of being copied onto the product (P3-T06: one source of truth, no
 // sync code in every write path). Returns data only; the controller builds
 // the "meta".
-// Filters (all optional, validated by listProductsQuerySchema): category
-// (slug), minPrice/maxPrice (piasters), inStock; sort is one of PRODUCT_SORTS.
+// Filters (all optional, validated by listProductsQuerySchema): q (search in
+// the title), category (slug), minPrice/maxPrice (piasters), inStock; sort is
+// one of PRODUCT_SORTS.
 export const listActiveProducts = async ({
   page,
   limit,
+  q,
   category,
   minPrice,
   maxPrice,
@@ -311,8 +338,15 @@ export const listActiveProducts = async ({
       : { $ne: [] };
 
   const [result] = await Product.aggregate([
-    // First stage, so it can use an index and drop products before the
-    // costly lookup.
+    // Only when the shopper searches. $search must be the first stage of the
+    // pipeline (MongoDB Search docs); every stage below then works on the
+    // products it found.
+    ...(q === undefined ? [] : buildSearchStages(q)),
+    // As early as possible, to drop products before the costly lookup. With
+    // no search it is the first stage, so it can use the categoryId index.
+    // After a search it cannot; a filter inside $search would be faster
+    // (MongoDB Manual, "$match"), but needs these fields in the search index.
+    // Accepted for a small catalog: one rule, in one place, for both cases.
     { $match: { isActive: true, categoryId: { $in: categoryIds } } },
     // The product's active variants, with price and stock only. Served by the
     // { productId, size, color } index (productId is its first key).
@@ -345,9 +379,10 @@ export const listActiveProducts = async ({
         inStock: { $gt: [{ $max: '$variants.stock' }, 0] },
       },
     },
-    // After $addFields, so the price sorts can use minPrice. No index can
-    // serve this sort (the fields are built inside the pipeline): the cost
-    // accepted with computing prices at read time.
+    // After $addFields, so the price sorts can use minPrice (searchScore, for
+    // relevance, was added at the top). No index can serve this sort (the
+    // fields are built inside the pipeline): the cost accepted with computing
+    // prices at read time.
     { $sort: PRODUCT_SORTS[sort] },
     // Both branches receive the same documents, so the total always matches
     // the page. countDocuments could not do this: part of the filter (active

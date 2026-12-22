@@ -6,6 +6,7 @@ import {
   PRODUCT_DESCRIPTION_MAX,
   PRODUCT_IMAGES_MAX,
   PRODUCT_IMAGE_URL_MAX,
+  PRODUCT_SEARCH_INDEX,
   PRODUCT_TITLE_MAX,
   PRODUCT_TITLE_MIN,
 } from './product.constants.js';
@@ -103,6 +104,9 @@ const productSchema = new mongoose.Schema(
   },
   {
     timestamps: true,
+    // Creates the search index below when the app connects. Off by default,
+    // unlike autoIndex.
+    autoSearchIndex: true,
     // __v stays in the database (it protects array updates done with save())
     // but is hidden from responses, like on User and Category.
     toJSON: {
@@ -113,5 +117,31 @@ const productSchema = new mongoose.Schema(
     },
   },
 );
+
+// The MongoDB Search index behind GET /products?q= (P3-T07). It needs a server
+// with MongoDB Search: Atlas has it, a plain local MongoDB does not (it must be
+// installed separately). The title alone is indexed, in two ways:
+// - string + lucene.english: whole words, reduced to their root, so "shoes"
+//   finds "Shoe" and the other way round;
+// - autocomplete + edgeGram: the beginnings of each word, from 3 letters, so
+//   "snea" finds "Sneakers".
+// Built in the background after the app starts: until it is ready, a search
+// returns nothing. Mongoose ignores a failed creation silently, and it never
+// updates an existing index: after changing this definition, edit or delete
+// the index in Atlas (Search indexes).
+productSchema.searchIndex({
+  name: PRODUCT_SEARCH_INDEX,
+  definition: {
+    mappings: {
+      dynamic: false,
+      fields: {
+        title: [
+          { type: 'string', analyzer: 'lucene.english' },
+          { type: 'autocomplete', tokenization: 'edgeGram', minGrams: 3 },
+        ],
+      },
+    },
+  },
+});
 
 export const Product = mongoose.model('Product', productSchema);

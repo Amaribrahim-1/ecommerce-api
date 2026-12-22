@@ -23,6 +23,14 @@ export const PRODUCT_ATTRIBUTE_VALUE_MAX = 100;
 // bounded; more variants can be added later one by one (P3-T04).
 export const PRODUCT_VARIANTS_MAX = 50;
 
+// Longest search text accepted in ?q= (P3-T07). The search looks in the title
+// only, so a text longer than the longest title is never useful.
+export const PRODUCT_SEARCH_MAX = PRODUCT_TITLE_MAX;
+// The name of the MongoDB Search index. The model creates the index with it
+// and the service searches with it. One constant, because a wrong name is not
+// an error: $search just returns nothing (MongoDB Search docs, "$search").
+export const PRODUCT_SEARCH_INDEX = 'product_title_search';
+
 // The sort allow-list of the public product list (P3-T06): each name a client
 // may send in ?sort= and the $sort stage it means. One object serves both the
 // Zod enum (only these names pass, anything else is 400) and the service, so
@@ -30,9 +38,14 @@ export const PRODUCT_VARIANTS_MAX = 50;
 // tie-breaker, so the order stays the same between pages.
 // Both price sorts use minPrice, the "from" price shown on the card, so the
 // order follows the number the shopper sees.
+// relevance (P3-T07): best match first. searchScore exists only when the
+// shopper searches (?q=), so the Zod schema refuses relevance without q.
 export const PRODUCT_SORTS = Object.freeze({
   newest: { createdAt: -1, _id: -1 },
   price: { minPrice: 1, _id: 1 },
   '-price': { minPrice: -1, _id: -1 },
+  relevance: { searchScore: -1, _id: -1 },
 });
+// Used when the client sends no ?sort=: without and with a search text.
 export const DEFAULT_PRODUCT_SORT = 'newest';
+export const DEFAULT_SEARCH_SORT = 'relevance';
