@@ -464,3 +464,83 @@ export const getActiveProductBySlug = async ({ slug }) => {
     })),
   };
 };
+
+// What staff see of a product's category. isActive is included because a
+// hidden category explains why an active product is missing from the store.
+const STAFF_CATEGORY_FIELDS = 'name slug isActive';
+
+// The staff view of one product: the whole document, with its category and the
+// variants given. Used by the list and the single product, so the two never
+// differ. The fields are not listed one by one as in getActiveProductBySlug,
+// because staff may see all of them.
+// toJSON() gives a plain object without __v (spreading the document itself
+// would copy Mongoose's internals, not the fields). The populated category
+// sits in categoryId and is only renamed here.
+const toStaffProduct = (product, variants) => {
+  const { categoryId: category, ...productFields } = product.toJSON();
+  return { ...productFields, category, variants };
+};
+
+// GET /admin/products/:id: one product as it is in the database, for staff.
+// Nothing is filtered: a hidden product, category or variant is shown with
+// isActive: false, and stock is the exact number. Only an unknown id is a 404.
+export const getStaffProduct = async ({ id }) => {
+  // No match, unlike the public page: a hidden category must show too.
+  const product = await Product.findById(id).populate({
+    path: 'categoryId',
+    select: STAFF_CATEGORY_FIELDS,
+  });
+  if (!product) throw new AppError('Product not found', 404);
+
+  const variants = await Variant.find({ productId: product._id }).sort({
+    _id: 1,
+  });
+
+  return toStaffProduct(product, variants);
+};
+
+// GET /admin/products: one page of all products, hidden ones included, each
+// with its category and all its variants.
+// Filters (optional, validated by listStaffProductsQuerySchema): isActive and
+// categoryId. Returns data only; the controller builds the "meta".
+export const listStaffProducts = async (query) => {
+  const { page, limit, isActive, categoryId } = query;
+
+  const skip = (page - 1) * limit;
+
+  // Compared with undefined, not if (isActive): false is a real filter here
+  // (hidden products only), and if (false) would silently drop it.
+  const filter = {};
+  if (isActive !== undefined) filter.isActive = isActive;
+  if (categoryId !== undefined) filter.categoryId = categoryId;
+
+  // Newest first; _id breaks ties, so no product repeats or goes missing
+  // between pages. The two queries do not depend on each other, so they run in
+  // parallel, with the same filter so the total matches the pages.
+  const [products, total] = await Promise.all([
+    Product.find(filter)
+      .sort('-createdAt -_id')
+      .skip(skip)
+      .limit(limit)
+      .populate({ path: 'categoryId', select: STAFF_CATEGORY_FIELDS }),
+    Product.countDocuments(filter),
+  ]);
+
+  // One query for the variants of the whole page, not one per product (the
+  // N+1 problem). They come back in one mixed array, sorted oldest first.
+  const productIds = products.map((product) => product._id);
+  const variants = await Variant.find({
+    productId: { $in: productIds },
+  }).sort({ _id: 1 });
+
+  // Give each product its own variants. equals(), not ===: ids are objects,
+  // and === is false for two objects even when they hold the same id.
+  const productsWithVariants = products.map((product) => {
+    const productVariants = variants.filter((variant) =>
+      variant.productId.equals(product._id),
+    );
+    return toStaffProduct(product, productVariants);
+  });
+
+  return { products: productsWithVariants, total };
+};

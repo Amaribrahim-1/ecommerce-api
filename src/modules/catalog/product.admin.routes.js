@@ -6,9 +6,12 @@ import {
   createProductController,
   updateProductController,
   deleteProductController,
+  getStaffProductController,
+  listStaffProductsController,
 } from './product.controller.js';
 import {
   createProductSchema,
+  listStaffProductsQuerySchema,
   updateProductSchema,
 } from './product.validation.js';
 import { idParamsSchema } from '../../common/validators/objectIdSchema.js';
@@ -37,10 +40,15 @@ productAdminRouter.use(
 
 productAdminRouter
   .route('/')
+  .get(
+    validation({ query: listStaffProductsQuerySchema }),
+    listStaffProductsController,
+  )
   .post(validation({ body: createProductSchema }), createProductController);
 
 productAdminRouter
   .route('/:id')
+  .get(validation({ params: idParamsSchema }), getStaffProductController)
   .patch(
     validation({ body: updateProductSchema, params: idParamsSchema }),
     updateProductController,

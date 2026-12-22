@@ -252,3 +252,23 @@ export const listProductsQuerySchema = z
       query.sort ??
       (query.q === undefined ? DEFAULT_PRODUCT_SORT : DEFAULT_SEARCH_SORT),
   }));
+
+// GET /admin/products (staff). Both filters are optional; without isActive the
+// list holds the active and the hidden products.
+export const listStaffProductsQuerySchema = z.object({
+  ...paginationSchema.shape,
+  // Unlike inStock above, "false" has its own meaning here: hidden products
+  // only. z.stringbool() turns the text into a real boolean; the two lists
+  // leave out the other words it accepts by default ("yes", "1", "on", ...).
+  isActive: z
+    .stringbool({
+      truthy: ['true'],
+      falsy: ['false'],
+      case: 'sensitive',
+      error: 'isActive must be true or false',
+    })
+    .optional(),
+  // The id, not the slug: the same field name staff send when they create or
+  // edit a product. An unknown id gives an empty list, not a 404 (P3-T06).
+  categoryId: requiredString('Category id').pipe(objectIdSchema).optional(),
+});
