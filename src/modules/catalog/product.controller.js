@@ -3,6 +3,7 @@ import {
   updateProduct,
   deleteProduct,
   listActiveProducts,
+  getActiveProductBySlug,
 } from './product.service.js';
 import { sendSuccess } from '../../common/http/sendSuccess.js';
 import { buildPaginationMeta } from '../../common/http/buildPaginationMeta.js';
@@ -40,4 +41,9 @@ export const listActiveProductsController = async (req, res) => {
   const { products, total } = await listActiveProducts(req.validated.query);
   const meta = buildPaginationMeta({ ...req.validated.query, total });
   sendSuccess(res, 200, { products }, meta);
+};
+
+export const getActiveProductBySlugController = async (req, res) => {
+  const product = await getActiveProductBySlug(req.validated.params);
+  sendSuccess(res, 200, { product });
 };

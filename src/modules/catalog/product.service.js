@@ -415,3 +415,52 @@ export const listActiveProducts = async ({
   // $count returns nothing (not 0) when no product matches, so total is [].
   return { products: result.products, total: result.total[0]?.count ?? 0 };
 };
+
+// GET /products/:slug: the page of one product a shopper can buy, with its
+// category and active variants. Same rule as the list: active product, active
+// category, at least one active variant. Anything else gives the same 404 and
+// message, so a shopper cannot tell a hidden product from an unknown slug.
+export const getActiveProductBySlug = async ({ slug }) => {
+  // populate replaces the id in categoryId with the category itself. match
+  // does not filter the product: with a hidden category the product still
+  // comes back, with categoryId null (Mongoose docs, "Populate").
+  const product = await Product.findOne({ slug, isActive: true })
+    .select('title slug description images attributes categoryId')
+    .populate({
+      path: 'categoryId',
+      match: { isActive: true },
+      select: 'name slug -_id',
+    });
+  if (!product?.categoryId) throw new AppError('Product not found', 404);
+
+  // Oldest first. Without a sort MongoDB guarantees no order, so the sizes
+  // could move around between two visits.
+  const variants = await Variant.find({
+    productId: product._id,
+    isActive: true,
+  })
+    .select('size color price stock')
+    .sort({ _id: 1 });
+  // find() returns [] when nothing matches, never null.
+  if (variants.length === 0) throw new AppError('Product not found', 404);
+
+  // Written field by field (an allow-list), so a new internal field never
+  // reaches shoppers by accident. The stock number stays here: shoppers only
+  // see inStock. The variant _id is what the cart will send (P4-T02).
+  return {
+    _id: product._id,
+    title: product.title,
+    slug: product.slug,
+    description: product.description,
+    images: product.images,
+    attributes: product.attributes,
+    category: product.categoryId,
+    variants: variants.map((variant) => ({
+      _id: variant._id,
+      size: variant.size,
+      color: variant.color,
+      price: variant.price,
+      inStock: variant.stock > 0,
+    })),
+  };
+};
