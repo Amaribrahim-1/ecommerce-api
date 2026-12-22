@@ -1,12 +1,11 @@
 import { z } from 'zod';
+import { paginationSchema } from '../../common/validators/paginationSchema.js';
+import { requiredString } from '../../common/validators/requiredString.js';
 import {
   CATEGORY_DESCRIPTION_MAX,
   CATEGORY_NAME_MAX,
   CATEGORY_NAME_MIN,
 } from './category.constants.js';
-import { slugSchema } from './slug.validation.js';
-import { paginationSchema } from '../../common/validators/paginationSchema.js';
-import { requiredString } from '../../common/validators/requiredString.js';
 
 // Category rules at the edge. The limits come from category.constants.js, which
 // the Category schema reads too, so the two never drift apart.
@@ -69,10 +68,4 @@ export const updateCategorySchema = z
 // as a search text would be added here.
 export const listCategoriesQuerySchema = z.object({
   ...paginationSchema.shape,
-});
-
-// GET /categories/:slug. The key must match the param name in the route.
-// The slug rules live in slug.validation.js (shared with products).
-export const slugParamsSchema = z.object({
-  slug: slugSchema('Slug'),
 });

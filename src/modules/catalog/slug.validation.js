@@ -1,3 +1,4 @@
+import { z } from 'zod';
 import { requiredString } from '../../common/validators/requiredString.js';
 import { SLUG_MAX, SLUG_REGEX } from './slug.constants.js';
 
@@ -14,3 +15,10 @@ export const slugSchema = (label) =>
     .regex(SLUG_REGEX, {
       error: `${label} must be lowercase letters and digits joined by hyphens`,
     });
+
+// Ready-made params schema for the public routes ending in /:slug (categories
+// and products), like idParamsSchema for /:id. The key must match the param
+// name in the route.
+export const slugParamsSchema = z.object({
+  slug: slugSchema('Slug'),
+});
