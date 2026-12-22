@@ -83,7 +83,7 @@ No subcategories in the MVP (optional extra in Phase 8; it would add a `parentId
 | attributes | [{ name, value }] | optional, strings, no `_id`, at most 20; facts shared by every variant ("Material": "Leather"), added in P3-T02 |
 | isActive | Boolean | default `true` |
 
-Indexes: `slug` unique; `categoryId`; a text index for search (decided in P3-T07).
+Indexes: `slug` unique; `categoryId`; the MongoDB Search index `product_title_search` on `title` (whole words by root, and word beginnings from 3 letters), used by `?q=` (P3-T07).
 A product does not store its variants. Variants point to the product.
 Hiding a product is `isActive: false` (its variants are not touched). DELETE removes the product and all its variants for good, in one transaction with a `product.deleted` audit entry, and is refused while any variant has stock (P3-T03).
 

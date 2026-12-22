@@ -630,8 +630,48 @@ Agreed with the learner (all the mentor's suggestions accepted: five for part 1,
 - `product.service.js`: `findListedCategoryIds(categorySlug)` and `buildVariantConditions({ minPrice, maxPrice, inStock })` (private), `listActiveProducts(query)`.
 
 **Revisit in later tasks**
-- **P3-T07 (search):** `q` joins this pipeline. A `$match` with `$text` must be the **first** stage of an aggregation (to check in the MongoDB docs then); a regex on the title fits in the first `$match`. Either way the search must run before the `$lookup`.
+- **P3-T07 (search), done:** `$search` is the first stage of this pipeline when `q` is sent, and `sort` has a fourth value, `relevance`, which is the default with `q`. See "Product search (P3-T07)".
 - **P3-T08:** the product page uses the same purchasable rule (active product, active category, active variants only) and `slugSchema`.
+
+### Product search (P3-T07)
+Agreed with the learner in chat: they accepted the search rules (title only, 1 to 100 characters), delegated the choice of the search tool to the mentor ("see which is better and do it"), and asked the mentor to implement the relevance sort with both proposed rules. At the learner's request the mentor wrote all the code, comments and this section. Sources through Context7 and mongodb.com/docs: MongoDB Manual ("Text Search": `$search` is recommended over `$text`; `$meta` `searchScore`; `$sort`; `$match` "Filter Data on Atlas"; `$facet` "Behavior"), MongoDB Search docs (`$search`, `compound`, `text`, `autocomplete`, "Query Performance", "What is a search score?"), Mongoose docs (`guide.html` `autoSearchIndex`; `atlas-search.html`) and the installed Mongoose 9.12.3 source (`Model.init`), Zod 4 docs (`.refine` with `path`, `.transform`).
+
+**Tool: MongoDB Search (`$search`), not `$text` and not a regex**
+
+| The shopper types | Title | `$search` (our index) | `$text` index | regex on the title |
+|---|---|---|---|---|
+| `shoes` | Leather Shoe | found (word root) | found (word root) | not found |
+| `snea` | Leather Sneakers | found (word beginning) | not found (whole words only) | found |
+| `runner air` | Air Runner | found | found | not found (other order) |
+
+- Why: it is the only one of the three that covers every row; it gives each product a score (needed for the relevance sort); and the MongoDB docs recommend it over `$text`. The project already runs on Atlas, so nothing new is installed.
+- The text of the shopper is read as **words**, never as a pattern, so there is no regex injection or ReDoS and nothing to escape (unlike the email search of P2-T05). `.*` and `(` are not words.
+- Cost accepted: the search needs a server with MongoDB Search. Atlas has it; a plain local MongoDB needs it installed separately. A new or renamed product is searchable only after the index catches up (a short delay). Free (M0) clusters allow at most 3 search indexes; this uses one.
+
+**Index: `product_title_search` (in `product.model.js`)**
+- **The title only** (`dynamic: false`). The shopper sees the word they typed on every card, so they understand why it is there. Rejected: title and description (a sock described as "perfect with your running shoes" would come up for `shoes`). The category name is not stored in the product, so "Air Runner" in Men Shoes is not found by `q=shoes`; the category filter covers that.
+- **The title is indexed in two ways:** `string` with `lucene.english` (whole words reduced to their root: singular and plural) and `autocomplete` with `edgeGram`, `minGrams: 3` (the beginnings of each word). Neither replaces the other: beginnings do not know that "shoes" is "shoe", and roots do not know that "snea" starts "sneakers". From 3 letters, because 1 or 2 letters would match too much and make the index bigger. Rejected: `nGram` (pieces from the middle of a word too): a much bigger index for little gain.
+- **`autoSearchIndex: true`:** Mongoose creates the index when the app connects. The Mongoose docs advise managing search indexes by hand in production; fine for this project, revisit before a real deployment.
+- **Two silent failures to know:** a `$search` on a missing or misspelled index returns **no results, not an error**, and Mongoose swallows a failed automatic creation. So the name is one constant used by the model and the service, and the first thing to check when every search is empty is Atlas > Search indexes. Mongoose never updates an existing search index: after changing the definition, edit or delete it in Atlas.
+
+**Query rules**
+- **`q` is optional, trimmed, 1 to 100 characters** (`PRODUCT_SEARCH_MAX` = the longest title). Empty or spaces only -> `400`, same rule as an empty `minPrice`: to search for nothing, leave the param out. Rejected: treating an empty `q` as "no search" (a different rule from the other filters).
+- **Several words: any of them is enough**, and the relevance sort puts products with more of them first. Rejected: requiring every word (one extra or misspelled word would give an empty page).
+- **`q` works with every P3-T06 filter, sort and page.** `$search` must be the first stage, so it goes before the first `$match`; the other stages do not change, and `$facet` counts only what reached it, so `total` is right by itself. Without `q` the pipeline is exactly the P3-T06 one.
+- **Hidden products, categories and variants are still filtered by the `$match` stages after the search.** MongoDB Manual: a `filter` inside `$search` is faster than a `$match` after it. Not done: `isActive` and `categoryId` would have to be in the search index too, and the "what may be listed" rule would live in two places. Revisit if the catalog grows.
+
+**Relevance sort (the optional part)**
+- **`sort=relevance`** = highest search score first, `_id` as the tie-breaker. The score is copied into a normal field (`$addFields: { searchScore: { $meta: 'searchScore' } }`) right after `$search`, then sorted like any other field. The `$sort` docs list only `textScore` for sorting on `$meta` directly, so the documented form was used. `searchScore` never reaches the client (`$project` allow-list).
+- **Default sort depends on `q`:** with `q` -> `relevance`, without -> `newest`; a `sort` sent by the client always wins. Someone who searches wants the closest match first: with `newest`, "Air Max" added yesterday would come before "Air Runner" for `q=air runner`. The default is therefore set in a `.transform()` at the end of the schema, not with `.default()` on the field, because a field cannot see another field.
+- **`sort=relevance` without `q` -> `400`** (`.refine`, path `sort`): there is no score to sort by. Rejected: silently using `newest` (the client would not learn about the mistake).
+
+**Known limits (accepted)**
+- No typo tolerance (`snaekers` finds nothing); `$search` has a `fuzzy` option for it.
+- Arabic titles are searchable by whole words and word beginnings, but the English rules do not reduce Arabic words to a root.
+- Semantic search is out of scope (task).
+
+**Impact on later tasks**
+- P3-T08 (staff list) has no search in its scope. If one is added, `buildSearchStages` can be reused.
 
 ## Open (the learner decides during `/plan-task`)
 - Transactions versus compensating steps for order creation.

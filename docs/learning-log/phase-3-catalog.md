@@ -460,3 +460,101 @@ The mentor explained the task in two parts (1 = the base list; 2 = filters and s
 - P3-T07: `q` is added to this pipeline, before the `$lookup` (a `$text` match must be the first stage: check the docs then).
 - P3-T08: the product page reuses the purchasable rule and `slugSchema`; it decides what the public sees about stock.
 - P4/P5: the cart, quote and order check the same three flags (variant, product, category) on each line.
+
+## 2026-12-22 - P3-T07 Product search
+
+This task was completely new to the learner: they had not studied indexes, and said they were lost "from the index onwards". The mentor first explained a `$text` version; the learner tried the index themselves (`index: { name: 'text' }`), then asked for the better tool to be chosen and built. So the mentor wrote all the code (part 1 = the search, part 2 = the relevance sort), the review fixes and the docs. The learner's part was understanding it: they asked how a partial word is found, what a score is and who sets it, whether the table of word beginnings becomes too big, and what `$facet` does. This entry is written so it can be reread from zero. Decisions: `docs/02-decisions.md`, "Product search (P3-T07)".
+
+**The feature in one story**
+- A shopper types "air runner" in the search box. The frontend sends `GET /api/v1/products?q=air runner`.
+- The task has two halves: **find** the products that contain those words, then **order** them so the closest one is first.
+
+The same four products are used below:
+
+| # | Title | Added |
+|---|---|---|
+| 1 | Air Runner | a month ago |
+| 2 | Leather Sneakers | two weeks ago |
+| 3 | Classic Shirt | a week ago |
+| 4 | Air Max | yesterday |
+
+**Concept 1: what an index is**
+- A book of 500 pages: to find "MongoDB", either turn every page, or open the index at the back ("MongoDB: pages 12, 80"). A database index is that last part: prepared **before** anyone asks, so the question is answered without reading everything.
+- We pay with **space** (the index is extra data) and a little work on every write, and get **speed** on reads. That trade is the same for every index.
+- A **search index** is an index for text. It splits the title into words and writes, next to each word, the products that contain it: `air -> 1, 4`, `runner -> 1`, `sneaker -> 2`. Searching "air" reads one line and never looks at products 2 and 3. (The name of this idea: **inverted index**.)
+
+**Concept 2: two tables for one title**
+
+| | Words table | Beginnings table |
+|---|---|---|
+| In the code | `type: 'string'`, `analyzer: 'lucene.english'` | `type: 'autocomplete'`, `tokenization: 'edgeGram'`, `minGrams: 3` |
+| "Leather Sneakers" is stored as | `leather`, `sneaker` | `lea`, `leat`, `leath`... and `sne`, `snea`, `sneak`... |
+| Solves | singular and plural | a word that is not finished |
+| Read by | the `text` operator | the `autocomplete` operator |
+
+- **The root of a word (stemming):** fixed English rules cut the ending (the plural `s`, `ing`). It is not a dictionary and does not understand meaning. The rules run **twice**, once when the product is indexed and once on what the shopper typed, so `sneakers` and `sneaker` meet at the same word.
+- **A partial word is not guessed:** `snea` is found because `snea` was stored in advance. So `sn` is not found (we start from 3 letters), and `akers` is not found (only beginnings are stored).
+- **Why both:** for a product "Leather Shoe", the beginnings are `sho`, `shoe`; `shoes` is not one of them. Only the words table finds it.
+- **Is the beginnings table too big?** (The learner's question.) It is bigger, and that is its price, but an 8-letter word gives 6 lines, not every possible piece (that would be 21); only the title is indexed; and a word shared by 50 products is one line with 50 products next to it.
+
+**Concept 3: the code, read as sentences**
+1. `productSchema.searchIndex({...})` in `product.model.js` only **prepares**: "Atlas, build these two tables for the title". `autoSearchIndex: true`, in the schema options (the second argument of `new mongoose.Schema`), means "ask for it when the app connects".
+2. `$search` in `buildSearchStages` (`product.service.js`) is what **searches**: "open this index, look for `q` in the words table and in the beginnings table; one of them is enough". `compound` = several conditions together, `should` = the list of them, `minimumShouldMatch: 1` = at least one must match.
+3. `...(q === undefined ? [] : buildSearchStages(q))`: the pipeline is a JS array, so the search stages are spread into it only when the shopper searched.
+
+**Concept 4: relevance and score**
+- **Relevant** = related to what the shopper typed. Sorting by relevance = the closest match first, not the newest or the cheapest.
+- A computer compares numbers, so each found product gets a **score**, like an exam mark. **MongoDB** computes it while running `$search`; nobody sends it and it is not stored in the product, because it belongs to the pair (product, search text): Air Runner is close to "air runner" and has nothing to do with "shirt".
+- What raises it: more of the typed words are in the title, and a **rare** word counts more than a common one ("runner" is in one product, "air" in two). The formula is called BM25; knowing its name is enough.
+- Before part 2, `q=air runner` showed Air Max first, because it is newer. With the score, Air Runner has both words, so it comes first.
+
+**Concept 5: from the score to the order**
+1. MongoDB keeps the score **beside** the document, not in it. `{ $addFields: { searchScore: { $meta: 'searchScore' } } }` copies it into a field for the length of this request (`$meta` = "give me the information kept beside the document").
+2. `relevance: { searchScore: -1, _id: -1 }` in `PRODUCT_SORTS`: a sort like `newest` and `price`.
+3. The schema picks the default: `q` sent -> `relevance`; no `q` -> `newest`; a `sort` sent by the client always wins. `.default()` on `sort` could not do this, because a field sees only itself; `.transform()` at the end sees the whole query.
+4. `.refine` refuses `sort=relevance` without `q` (`400`): no search, no score.
+
+**Concept 6: `q` and the query string**
+- Everything after `?` is `name=value` pairs joined by `&`. `q` is short for "query": a common habit, not a rule. The name only has to be the same in the client, the Zod schema and the service.
+- A name that is not in the schema is stripped by Zod: `?search=shoe` returns **all** products with no error.
+- The path of the value: URL -> `req.query` -> `validation` middleware (Zod) -> `req.validated.query` -> controller -> `listActiveProducts({ q, ... })`.
+
+**Concept 7: `$facet` again**
+- The page needs two answers from the same products: the 2 cards of this page and the total (5). A pipeline is one line: after `$limit` the rest is gone, after `$count` only the number is left. `$facet` splits the line in two, and both branches receive all 5.
+- Each branch gives an array, even for one number, so the total is `result.total[0]?.count ?? 0` (`$count` gives `[]`, not 0, when nothing matched).
+
+**Mistake worth remembering**
+- `title: { index: { name: 'text' } }` does **not** make a text index: it makes a normal index on `title` whose **name** is "text". In the options of an index, `name` is only its label. If the server ran with that line, an unused index called `text` is still in Atlas (Mongoose never drops an index): delete it there.
+
+**Traps to remember**
+- A missing or misspelled search index gives an **empty list, not an error**, and Mongoose hides a failed creation. Every search empty? Look at Atlas > Search indexes before the code.
+- Changing the index definition in the code does nothing to an index that already exists: edit or delete it in Atlas.
+- A product created a moment ago may take a few seconds to be found.
+- `$search` must be the first stage, and cannot be inside `$facet`.
+
+**Review (`/review-task`, 2026-12-22): "Ready" after small fixes by the mentor**
+- No bug found in the code.
+- The comment on the search index said "Works on Atlas only". Wrong: the MongoDB Manual says MongoDB Search can now be installed on self-managed servers too. It now says what is needed.
+- The comment on the first `$match` now states the cost of filtering after `$search` and why it was accepted.
+- `docs/design/data-model.md` still said "a text index for search".
+- Considered, not done: `isActive` and `categoryId` inside the `$search` filter (faster, but the "what may be listed" rule would live in two places); `fuzzy` for typos; logging a failed index creation (what Atlas answers when the index already exists was not verified, so it might log an error on every start).
+
+**Verification**
+- Mentor: ESLint and Prettier clean. The schema and the pipeline checked in node with a stubbed database: no `q` -> the P3-T06 stages, unchanged; with `q` -> `$search` first, together with category, price, stock and page; default sorts; `.*`, `(` and 100 characters accepted; 101 characters, empty, spaces only, a repeated `q`, `sort=relevance` without `q` and `sort=password` -> `400` with the right message. **Nothing was run against the database by the mentor.**
+- Learner: tried the search (part 1) in Postman and reported that it works, without listing the cases.
+- Learner, still to confirm in Postman. Data: "Air Runner" (120000), then "Leather Sneakers" (200000), then "Air Max" (150000).
+  - `q=sneaker` and `q=snea` -> Leather Sneakers; with `category=<another category>` -> not there.
+  - `q=.*` and `q=(` -> `200`, and not every product. `q=` and 101 characters -> `400`.
+  - A hidden product whose title matches -> not there.
+  - `q=air runner` -> Air Runner first; the same with `sort=newest` -> Air Max first.
+  - `q=air&sort=price` -> Air Runner before Air Max. `sort=relevance` without `q` -> `400`.
+  - No `q` -> newest first, as in P3-T06.
+
+**Concepts learned**
+- Index as "space for speed"; inverted index; analyzer, tokens and stemming; `edgeGram`; `$search` with `compound`/`should`, `text` and `autocomplete`; score, relevance and BM25; `$meta`; `.refine` vs `.transform` on a whole object, and why a default that depends on another field cannot be a `.default()`; query string conventions; regex injection does not apply when input is read as words.
+
+**To study next:** normal MongoDB indexes (MongoDB Manual, "Indexes", then `explain()`): this project already relies on them (`slug`, `categoryId`, `sku`), and the search index will make more sense beside them.
+
+**Impact on other tasks**
+- P3-T08: no search in its scope; `buildSearchStages` can be reused if the staff list needs one.
+- Any later change to how a product is hidden must keep the `$match` after `$search`: the search index knows only titles, not what is active.
