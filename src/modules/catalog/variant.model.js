@@ -1,18 +1,11 @@
 import mongoose from 'mongoose';
+import { wholeNumber } from '../../common/validators/wholeNumber.js';
 import {
   SKU_MAX,
   SKU_REGEX,
   VARIANT_COLOR_MAX,
   VARIANT_SIZE_MAX,
 } from './variant.constants.js';
-
-// Mongoose Number has only min and max validators, no "whole number" check
-// (Mongoose docs, schematypes.md, "Number validators"), so 99.5 would pass
-// without this. Money is integer piasters and stock is a count of units.
-const wholeNumber = (field) => ({
-  validator: Number.isInteger,
-  message: `${field} must be a whole number`,
-});
 
 // One sellable size/color of a product, with its own SKU, price and stock
 // (EC-02). Its own collection, not embedded in Product (decided in P1-T08):

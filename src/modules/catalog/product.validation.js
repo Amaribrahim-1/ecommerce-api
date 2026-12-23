@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { arrayOf } from '../../common/validators/arrayOf.js';
 import { objectIdSchema } from '../../common/validators/objectIdSchema.js';
 import { optionalText } from '../../common/validators/optionalText.js';
 import { requiredString } from '../../common/validators/requiredString.js';
@@ -25,16 +26,6 @@ import { positiveIntFromQuery } from '../../common/validators/positiveIntFromQue
 // Product and variant rules at the edge. The limits come from the constants
 // files, which the Product and Variant schemas read too, so the two never
 // drift apart.
-
-// An array field with a clear message when it is missing or not an array
-// (same idea as requiredString).
-const arrayOf = (label, itemSchema) =>
-  z.array(itemSchema, {
-    error: (issue) =>
-      issue.input === undefined
-        ? `${label} is required`
-        : `${label} must be an array`,
-  });
 
 // Trimmed first, so "   " fails the minimum. At least one letter or digit in
 // any language, so the title can become a slug (same rule as category names).
