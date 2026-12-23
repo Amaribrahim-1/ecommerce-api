@@ -18,8 +18,8 @@ import { AuditLog } from './auditLog.model.js';
 //
 // A failure is NOT swallowed: the error goes up to the caller, so a change
 // that cannot be recorded is never reported as a success. Callers that change
-// prices or stock (catalog, from P3-T02) pass { session }, so the main change
-// and this entry are saved together or not at all. The role and status
+// prices, stock or delivery fees (catalog, shipping) pass { session }, so the
+// main change and this entry are saved together or not at all. The role and status
 // changes of P2-T05 still write without a transaction (the gap accepted in
 // docs/02-decisions.md, P2-T10).
 export const recordAudit = async (entry, { session } = {}) => {
