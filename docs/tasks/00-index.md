@@ -61,7 +61,7 @@ These apply to every task, so the task files do not repeat them.
 ## Phase 4: Cart, shipping, coupons, quote (`phase-4-cart-and-pricing.md`)
 | | ID | Task | Depends on |
 |---|---|---|---|
-| [ ] | P4-T01 | Shipping zones | P2-T09, P2-T10 |
+| [x] | P4-T01 | Shipping zones | P2-T09, P2-T10 |
 | [ ] | P4-T02 | Cart: add item and view cart | P3-T08 |
 | [ ] | P4-T03 | Cart: update, remove, clear, stale items | P4-T02 |
 | [ ] | P4-T04 | Coupons (admin CRUD) | P2-T10 |

@@ -41,8 +41,8 @@ Append-only record of who changed what and when.
 |---|---|---|
 | actorId | ObjectId (ref User) | required |
 | actorRole | String | role at the time of the action (it can change later) |
-| action | String enum | `<entity>.<what happened>`. Built in P2-T10: `user.role_changed`, `user.status_changed`; P3-T02: `product.created`; P3-T03: `product.deleted`; P3-T04: `variant.created`, `variant.price_changed`; P3-T05: `variant.stock_adjusted`. Planned (each added by its task): `coupon.created`, `coupon.changed`, `order.status_changed`, `order.payment_status_changed` |
-| entityType | String enum | the model name: `User` (P2-T10), `Product` (P3-T02), `Variant` (P3-T04); later `Coupon`, `ShippingZone`, `Order` |
+| action | String enum | `<entity>.<what happened>`. Built in P2-T10: `user.role_changed`, `user.status_changed`; P3-T02: `product.created`; P3-T03: `product.deleted`; P3-T04: `variant.created`, `variant.price_changed`; P3-T05: `variant.stock_adjusted`; P4-T01: `shipping_zone.created`, `shipping_zone.fee_changed`, `shipping_zone.deleted`. Planned (each added by its task): `coupon.created`, `coupon.changed`, `order.status_changed`, `order.payment_status_changed` |
+| entityType | String enum | the model name: `User` (P2-T10), `Product` (P3-T02), `Variant` (P3-T04), `ShippingZone` (P4-T01); later `Coupon`, `Order` |
 | entityId | ObjectId | required |
 | before, after | Mixed | old and new values (only the changed fields) |
 | reason | String enum | `STOCK_REASONS` (P3-T05): `initial_stock`, `restock`, `damaged`, `lost`, `correction`; P5 adds `order_placed`, `order_cancelled` (written by order code only). Required when `action` is `variant.stock_adjusted`, absent otherwise |
@@ -113,12 +113,13 @@ Why a separate collection (full reasons go to `docs/02-decisions.md`):
 ## ShippingZone (collection `shippingzones`)
 | Field | Type | Rules |
 |---|---|---|
-| name | String | required, unique |
-| governorates | [String] | non-empty, values from the shared governorate constant |
-| fee | Number | integer in piasters, `>= 0` |
+| name | String | required, 2-50 characters, unique ignoring case (collation, like Category) |
+| governorates | [String] | non-empty, values from the shared governorate constant, no repeats (checked by Zod) |
+| fee | Number | integer in piasters, `>= 0` (`0` = free delivery) |
 | isActive | Boolean | default `true` |
 
-Invariant: a governorate belongs to at most one **active** zone. Planned guarantee: a **unique partial index** on `governorates` with `partialFilterExpression: { isActive: true }`. Documented facts: a unique index applies across documents, and in a partial unique index the constraint applies only to documents that match the filter. The combination (multikey + unique + partial) is our inference and must be tested on Atlas in P4-T01.
+Invariant: a governorate belongs to at most one **active** zone. Guarantee: a **unique partial index** on `governorates` with `partialFilterExpression: { isActive: true }`. Documented facts: a unique index applies across documents, and in a partial unique index the constraint applies only to documents that match the filter. The combination (multikey + unique + partial) is not shown in the docs; confirmed on Atlas in P4-T01. A query uses this index only if it includes `isActive: true`.
+Stopping delivery is `isActive: false`; DELETE removes the zone for good (nothing points to it).
 A governorate in no active zone means no delivery there. Orders and quotes match the zone by the governorate string in the address (no foreign key).
 
 ## Coupon (collection `coupons`)
@@ -211,7 +212,7 @@ The cart is **not** a snapshot: it is an intention and always shows current pric
 ## Invariants: where each one lives
 **In the schema and indexes (the database is the last line of defence):**
 - `users.email` unique; `variants.sku` unique; `variants { productId, size, color }` unique; `coupons.code` unique; `carts.userId` unique; `orders.orderNumber` unique.
-- Active shipping zones never share a governorate: unique **partial** index (to be tested on Atlas in P4-T01).
+- Active shipping zones never share a governorate: unique **partial** index (P4-T01).
 - Enums: role, order status, payment method and status, coupon type, return status.
 - Money fields are integers `>= 0` (variant price `> 0`); `variants.stock >= 0`; order item quantity is an integer `>= 1`; order items are non-empty.
 - Snapshot fields are `immutable`.

@@ -149,7 +149,7 @@ Full model: `docs/design/erd.md` (diagram) and `docs/design/data-model.md` (fiel
 - **Purchasable rule:** a line can be added, quoted or ordered only if the variant, its product and the product's category are all active. Deactivating a product or category never rewrites its variants; the check reads all three. Affects P3-T06/T08, P4-T02/T03, P5-T01.
 - **Money invariants added:** variant price `> 0`; order `discount <= subtotal` (so the total never goes negative, EC-08).
 - **Clearing optional indexed fields:** use `$unset`, not `null` (a sparse index still indexes `null`, MongoDB Manual, Sparse Indexes). Applies to the reset-token fields (P2-T07/T08).
-- **To verify when the task comes up (not yet confirmed):** unique multikey + partial index for shipping zones (test on Atlas in P4-T01); duplicate-key behavior inside a transaction for the random `orderNumber` (P5-T01); `initialStockSet` flag versus other options for `initial_stock` (P3-T05: flag chosen, see "Inventory adjustments (P3-T05)"); hash choice for the reset token (P2-T07).
+- **To verify when the task comes up (not yet confirmed):** unique multikey + partial index for shipping zones (P4-T01: works on Atlas, see "Shipping zones (P4-T01)"); duplicate-key behavior inside a transaction for the random `orderNumber` (P5-T01); `initialStockSet` flag versus other options for `initial_stock` (P3-T05: flag chosen, see "Inventory adjustments (P3-T05)"); hash choice for the reset token (P2-T07).
 
 ### Order and payment state machines (P1-T09)
 Full diagrams and transition tables: `docs/design/order-state-machine.md`.
@@ -200,7 +200,9 @@ src/
                              requiredString.js (moved from users in P3-T01),
                              optionalText.js, clearableText.js (P3-T04, shared by
                              catalog and addresses), positiveIntFromQuery.js
-                             (P3-T06, pagination and price filters)
+                             (P3-T06, pagination and price filters),
+                             arrayOf.js, wholeNumber.js (P4-T01, moved from
+                             catalog when shipping needed them)
     utils/                   buildMergePatchUpdate.js (PATCH body -> $set/$unset, P3-T03)
     email/                   sendEmail.js (the only file that talks to Resend, P2-T07)
     constants/               roles.js, governorates.js (P2-T09)
@@ -233,6 +235,10 @@ src/
                              stockAdjustment.admin.routes.js (P3-T05, mounted at
                              /admin/variants); product.routes.js (public,
                              /products), slug.validation.js (P3-T06)
+    shipping/                shippingZone.constants.js, shippingZone.model.js,
+                             shippingZone.validation.js, shippingZone.service.js,
+                             shippingZone.controller.js,
+                             shippingZone.admin.routes.js (P4-T01)
     ...
 scripts/                     seed and other scripts, outside src
 ```
@@ -714,6 +720,39 @@ Agreed with the learner (the mentor's suggestions, all six accepted). The learne
 - P4-T02 (cart) receives the variant `_id` shown here and checks the same three flags (variant, product, category).
 - P7-T03 (low-stock report) stays its own endpoint: the staff list shows stock but does not filter or sort by it.
 - P8-T01/T02 (brands, subcategories) add fields to both views; the public one only when written into its allow-list.
+
+### Shipping zones (P4-T01)
+Agreed with the learner (the mentor's three part 1 suggestions, accepted explicitly; the decisions of parts 2 and 3 were taken by the mentor when the learner asked them to finish the task). The learner added the audit constants and a first `createShippingZone`; at the learner's request the mentor wrote the rest of the code, the comments and this section. Sources through Context7: MongoDB Manual ("Unique Indexes", "Unique Constraint Across Separate Documents"; "Multikey Indexes", "Unique Multikey Indexes"; "Partial Indexes": "Partial Index with Unique Constraint", "Query Coverage"), Mongoose docs (`documents.html` "Required Properties": an empty array passes `required`; `api/schemaarray.html` `enum()`; `api/model.html` `findOneAndDelete()`: returns the deleted document, `session` option), Zod 4 docs (zod.dev/api: arrays, custom checks).
+
+**Module and files**
+- **Own module `modules/shipping/`** (`shippingZone.*` files), not `catalog`: zones know governorates and delivery fees, nothing about products. Checkout (P4-T05) will use it. Mounted at `/admin/shipping-zones`, with `authenticate, authorize(ROLES.ADMIN)` set once on the router.
+
+**One governorate, one active zone**
+- **Guarantee: a unique partial index on `governorates`** (`partialFilterExpression: { isActive: true }`). An index on an array holds one entry per item; `unique` refuses a second zone with the same entry; `partial` leaves inactive zones out of the index, so they do not hold their governorates. The docs describe unique + multikey and unique + partial, not the three together; the learner confirmed the mix on Atlas (closes the open point of P1-T08).
+- It guards create **and** update: taking a governorate of another active zone, or turning a zone on again after one of its governorates was taken, is `409`, with no extra code.
+- P4-T05 must query with `isActive: true` next to the governorate: a partial index is used only by a query that includes its filter.
+- Rejected: "is it taken?" then save (two requests at once both see it free); one document per governorate (a simple unique index, but one zone spread over many documents).
+- **The `409` names the governorate** ("giza is already in another active shipping zone"), read from the error's `keyValue` (`translateDuplicateGovernorate`, same idea as `translateDuplicateSizeColor`). A duplicate name keeps the global message.
+- **The same governorate twice in one body -> `400`** (Zod `.check()`): a unique index compares different documents, never the items of one array.
+
+**Fields**
+- **Name: 2 to 50 characters, unique ignoring case** (collation `strength: 2`, as for categories, with its own constant so shipping does not import catalog). This index is not partial: an inactive zone keeps its name.
+- **Fee: integer piasters, `>= 0`** (`0` = free delivery). A new zone is active; `isActive` on create is stripped.
+
+**Endpoints (admin only)**
+- **List:** inactive zones included, newest first (the staff list convention), P2-T05 pagination. **No `isActive` filter:** at most 27 zones can be active, and each one shows its flag. Rejected for now: sorting by name.
+- **PATCH:** `name`, `governorates`, `fee`, `isActive`, at least one. `governorates` replaces the whole list; `[]` -> `400` (to stop delivery, send `isActive: false`). `null` -> `400`: a zone has no optional field to remove, so the update is a plain `$set`. Read, update and audit in one transaction, so `before` is the fee really replaced (same protection as `updateVariant`).
+- **DELETE: hard delete**, for a zone made by mistake; stopping delivery is `PATCH { isActive: false }` (same rule as categories and products). No "is it used?" guard: nothing points to a zone (addresses match by governorate code, orders keep a copy of the fee). Rejected: DELETE as deactivate (it would not do what it says).
+
+**Audit**
+- `shipping_zone.created` (`after`: name, governorates, fee), `shipping_zone.fee_changed` (`before`/`after`: fee, only when it really differs), `shipping_zone.deleted` (`before`: name, governorates, fee; not asked by the task, added because nothing else would be left of the fee). Each is written in the same transaction as the change.
+- **Known and accepted:** renaming, changing the governorates and `isActive` are not audited (the task asks for creation and fee changes). Moving a governorate to another zone does change what its customers pay; add an entry if that history is ever needed.
+- **Known and accepted:** moving a governorate takes two requests (remove it from one zone, then add it to the other); between them there is no delivery there.
+
+**Impact on later tasks**
+- P4-T05: finds the zone by `{ governorates: <code>, isActive: true }`; no match = "we do not deliver there".
+- P5-T01: the order stores `shippingFee` as a number (a snapshot), never a zone id.
+- P7-T05 (seed): can call `createShippingZone`.
 
 ## Open (the learner decides during `/plan-task`)
 - Transactions versus compensating steps for order creation.
