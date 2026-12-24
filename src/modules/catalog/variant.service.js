@@ -138,3 +138,23 @@ export const updateVariant = async (actor, productId, variantId, changes) => {
     throw translateDuplicateSizeColor(err);
   }
 };
+
+// The purchasable rule (P1-T08) for one variant: the variant, its product and
+// the product's category are all active. Returns the variant, or null when it
+// cannot be bought (unknown or hidden, whichever of the three it is). It only
+// answers the question; the caller decides what to do with null (the cart
+// answers 404).
+export const findPurchasableVariant = async (variantId) => {
+  const variant = await Variant.findOne({ _id: variantId, isActive: true });
+  if (!variant) return null;
+
+  // match does not filter the product: with a hidden category the product
+  // still comes back, with categoryId null, so both are checked below.
+  const product = await Product.findOne({
+    _id: variant.productId,
+    isActive: true,
+  }).populate({ path: 'categoryId', match: { isActive: true } });
+  if (!product?.categoryId) return null;
+
+  return variant;
+};
