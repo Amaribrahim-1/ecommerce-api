@@ -1,6 +1,10 @@
 import { AppError } from '../../common/errors/AppError.js';
 import { findPurchasableVariant } from '../catalog/variant.service.js';
-import { CART_ITEMS_MAX, CART_ITEM_QUANTITY_MAX } from './cart.constants.js';
+import {
+  CART_ITEMS_MAX,
+  CART_ITEM_QUANTITY_MAX,
+  CART_LINE_ISSUES,
+} from './cart.constants.js';
 import { Cart } from './cart.model.js';
 
 // Refuses a line quantity above the current stock. Used by add and update.
@@ -97,45 +101,88 @@ export const addCartItem = async (userId, { variantId, quantity }) => {
   return await getCart(userId);
 };
 
-// GET /cart, and the answer of POST /cart/items: the cart as the customer sees
-// it. The database holds only variantId and quantity; everything else is read
-// from the catalog now, so a new price shows at once. A customer who never
-// added anything gets an empty cart.
-// Not handled yet (P4-T03): a hidden variant, product or category still shows
-// and counts in the subtotal, and so does a line above the current stock.
+// What is wrong with one cart line now. Always the same shape:
+// - issue: a CART_LINE_ISSUES code, or null when it can be bought as it is.
+// - availableQuantity: how many are left, only when there are too few of them.
+//   Otherwise null: shoppers never see the stock without a reason.
+// `variant` is the populated one: it needs isActive and stock, its product's
+// isActive, and that product's category's isActive. A field missing from the
+// populate select would make every line unavailable, without any error.
+// The same purchasable rule as findPurchasableVariant, but on data already
+// loaded: calling that function here would query the database for every line.
+const getLineIssue = (variant, quantity) => {
+  const product = variant?.productId;
+  const category = product?.categoryId;
+
+  // First, because the stock of an item that is not sold does not matter. ?.
+  // covers a deleted variant, product or category: no isActive means not sold.
+  if (!variant?.isActive || !product?.isActive || !category?.isActive) {
+    return { issue: CART_LINE_ISSUES.UNAVAILABLE, availableQuantity: null };
+  }
+
+  if (quantity > variant.stock) {
+    return {
+      issue: CART_LINE_ISSUES.INSUFFICIENT_STOCK,
+      availableQuantity: variant.stock,
+    };
+  }
+
+  return { issue: null, availableQuantity: null };
+};
+
+// GET /cart, and the answer of every other cart endpoint: the cart as the
+// customer sees it. The database holds only variantId and quantity; everything
+// else is read from the catalog now, so a new price shows at once. A customer
+// who never added anything gets an empty cart.
+// The catalog may have changed since a line was added. Such a line is shown with
+// its issue, never hidden or corrected here: the customer decides what to do.
 export const getCart = async (userId) => {
   const cart = await Cart.findOne({ userId }).populate({
     path: 'items.variantId',
-    select: 'sku size color price productId',
-    populate: { path: 'productId', select: 'title' },
+    select: 'sku size color price productId isActive stock',
+    // A deleted variant would become null, and its id would be lost. Keep the
+    // id, so the customer can still remove the line (Mongoose docs, "Transform
+    // populated documents").
+    transform: (doc, id) => doc ?? id,
+    populate: {
+      path: 'productId',
+      select: 'title categoryId isActive',
+      populate: {
+        path: 'categoryId',
+        select: 'isActive',
+      },
+    },
   });
   if (!cart) return { items: [], subtotal: 0 };
 
-  // populate puts null in place of a document that no longer exists. Deleting a
-  // product deletes its variants too, but not the cart lines that point to them,
-  // so those lines are left out before anything is read from them. The product
-  // is checked as well: it is read after the variants, and may be deleted in
-  // between.
-  const items = cart.items
-    .filter((item) => item.variantId?.productId)
-    .map((item) => {
-      // After populate, these two "ids" hold whole documents.
-      const variant = item.variantId;
-      const product = variant.productId;
+  const items = cart.items.map((item) => {
+    // After populate, these two "ids" hold whole documents. For a deleted
+    // variant this is still the id: _id works on it, the rest is undefined.
+    const variant = item.variantId;
+    const product = variant.productId;
 
-      return {
-        variantId: variant._id,
-        title: product.title,
-        sku: variant.sku,
-        size: variant.size,
-        color: variant.color,
-        unitPrice: variant.price,
-        quantity: item.quantity,
-        lineTotal: variant.price * item.quantity,
-      };
-    });
+    const { issue, availableQuantity } = getLineIssue(variant, item.quantity);
 
-  const subtotal = items.reduce((sum, item) => sum + item.lineTotal, 0);
+    // null, not undefined, for what no longer exists: JSON drops undefined, and
+    // every line must have the same fields.
+    return {
+      variantId: variant._id,
+      title: product?.title ?? null,
+      sku: variant.sku ?? null,
+      size: variant.size ?? null,
+      color: variant.color ?? null,
+      unitPrice: variant.price ?? null,
+      quantity: item.quantity,
+      lineTotal: variant.price ? variant.price * item.quantity : null,
+      issue,
+      availableQuantity,
+    };
+  });
+
+  // Only the lines that can be bought as they are.
+  const subtotal = items.reduce((sum, item) => {
+    return item.issue ? sum : sum + item.lineTotal;
+  }, 0);
 
   return { items, subtotal };
 };

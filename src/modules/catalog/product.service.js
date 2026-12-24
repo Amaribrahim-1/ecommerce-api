@@ -170,9 +170,9 @@ export const updateProduct = async (id, changes) => {
 // without an audit entry: bring the stock to 0 with an inventory adjustment
 // (P3-T05) first, or hide the product instead.
 // Orders are not affected: their items keep snapshots of title, SKU and price.
+// A cart line may still point to a deleted variant; the cart shows it as
+// unavailable (P4-T03).
 // To revisit later (written in the decisions):
-// - P4: a cart line may point to a deleted variant; the cart treats it as
-//   unavailable.
 // - P5: cancelling an order puts its stock back on the variant, so this guard
 //   must also refuse while an order that can still be cancelled holds one of
 //   these variants; otherwise the returned units have nowhere to go.
