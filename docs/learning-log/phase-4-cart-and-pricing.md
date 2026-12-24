@@ -108,3 +108,126 @@ The way of one request: `routes.js` -> guard (who are you, may you?) -> Zod (is 
 - P4-T04 (coupons): the same shape again (admin CRUD, read-update-audit, `wholeNumber`), so a good one to write alone.
 - P4-T05: find the zone with `{ governorates: <code>, isActive: true }`; nothing found = "we do not deliver there".
 - P5-T01: store `shippingFee` in the order as a number, never the zone's id.
+
+## 2026-12-24 - P4-T02 Cart: add item and view cart
+
+The learner could not follow this task at first: "I did not understand the task, the code or the flow". The mentor had explained too much at once, and code came before understanding. The task was restarted from zero with one small data set, and `getCart` was then built by the learner one step at a time. At the learner's request the mentor wrote the model, validation, controllers and routes and finished `addCartItem`. Decisions: `docs/02-decisions.md`, "Cart: add item and view cart (P4-T02)".
+
+**The feature in one story**
+
+Prices in EGP here; the code uses piasters. `v42` costs 1200 with 3 in stock, `v40` costs 1100 with 50 in stock. Mona is a new customer.
+
+| Mona does | What the server thinks | The cart after |
+|---|---|---|
+| Adds 2 of `v42` | No cart yet: create one. 2 of 3, fine | `v42: 2` |
+| Adds 1 of `v42` | Already there: increase it. 3 of 3, fine | `v42: 3` (still one line) |
+| Adds 1 of `v42` | 3 + 1 = 4, only 3 in stock: refuse (`409`) | unchanged |
+| Adds 1 of `v40` | A new variant: a new line | `v42: 3`, `v40: 1` |
+| Opens the cart | (3 x 1200) + (1 x 1100) | sees 4700 |
+
+**Concept 1: the cart is a shopping list, not a sale**
+- It is a paper that says "what" and "how many". No price is written on it and nothing is reserved on the shelf.
+
+```js
+{ userId: 'mona', items: [{ variantId: 'v42', quantity: 3 }] }
+```
+
+- The price is read from the catalog every time the cart is opened. If it were copied into the cart, Mona would see last week's price.
+
+**Concept 2: the four gates of `POST /cart/items`**
+1. Who are you? No token `401`, not a customer `403` (router guard).
+2. Is the request well formed? Quantity `0`, `1.5`, `11`, or id `abc`: `400` (Zod, no database).
+3. Can it be bought? The variant, its product and its category must all be active, or `404` (`findPurchasableVariant`).
+4. Does the quantity fit? **What she has + what she asks for**, against the maximum and the stock, or `409`.
+- `400` or `409`? `400`: the request is wrong whatever the situation ("1.5 shoes"). `409`: the request is fine, but not with the current state ("4 shoes" when there are 3).
+
+**Concept 3: saving, one of three cases**
+
+| Case | What runs |
+|---|---|
+| No cart | An **upsert** creates an empty one ("find it, or create it"), then the last case |
+| The variant is in the cart | `$inc: { 'items.$.quantity': 1 }` |
+| The variant is not in the cart | `$push` a new line, only if no line has it (`$ne`) |
+
+- `$` in `items.$.quantity` means "the line that the filter found". `$inc` adds to the number stored now, so two clicks at the same moment are both counted.
+- Why not read the cart, change it in JavaScript and `save()`? Between the read and the save another request may have changed it, and we would overwrite that change.
+- Why search by `variantId` **and** `userId`? The user picks the cart, the variant picks the line inside it. Without `userId` we could change somebody else's cart.
+
+**Concept 4: `populate`**
+- The cart holds only an id. `populate` goes to the other collection and puts the whole document in place of the id. A `populate` inside it does the same one level deeper:
+
+```js
+// before
+{ variantId: '6b21...', quantity: 3 }
+// after
+{ variantId: { _id: '6b21...', sku: 'AIR-42-BLK', price: 150000,
+               productId: { _id: '...', title: 'Air Runner' } }, quantity: 3 }
+```
+
+- The field keeps its name, so `variantId` now holds a variant. That is why `getCart` starts with `const variant = item.variantId`.
+- A document that no longer exists gives `null`.
+
+**Concept 5: `filter`, `map`, `reduce`, `find`**
+
+| Method | Question it answers | Gives back |
+|---|---|---|
+| `filter` | Which lines stay? | An array, maybe shorter |
+| `map` | What does each line look like? | An array of the **same** length |
+| `reduce` | What do all the lines add up to? | One value |
+| `find` | Which line is the one I want? | One line, or `undefined` |
+
+- In `getCart`: `filter` drops the lines of deleted variants, `map` shapes each line and computes `lineTotal`, `reduce` adds the `lineTotal`s into `subtotal`. `lineTotal` needs one line, so it is inside the `map`; `subtotal` needs all of them, so it comes after.
+
+**How to think when lost (the most useful lesson here)**
+1. Start from the end: write the JSON you want to return.
+2. For each field ask "where is it?". `quantity`: the cart line. `sku`, `size`, `color`, `unitPrice`: the variant. `title`: the product. `lineTotal`: computed.
+3. Ask "what do I loop over?". Every line of the answer is one line of the cart, so loop over the cart. Starting from the variants is what made the first version hard: a variant does not know how many Mona wants.
+4. Do one step, print it, then do the next.
+
+**Mistakes made in `getCart`, and what each one teaches**
+
+| Mistake | What happened | Remember |
+|---|---|---|
+| `Cart.findById(userId)` | Always `null`, so the cart always looked empty, with no error | `findById` searches by the document's own `_id`. For another field: `findOne({ userId })` |
+| `console.log` after the `if (!cart) return` | Printed nothing | When something is empty, print before the first `return` |
+| `path: 'items.$.variantId'` | No query, no error, the id stayed an id | `$` belongs to updates. `populate` goes over all lines by itself: `items.variantId` |
+| `{ ...item }` on a line | `quantity` was lost | A Mongoose document is not a plain object; `...` copies its internals. Name the fields |
+| `if` inside `map` to skip a line | Left `undefined` in the array, and `reduce` would crash | `map` never removes. Use `filter` |
+| `lines` and `subTotal` in one return, `items` and `subtotal` in the other | The client would find the fields only when the cart is empty | Every `return` of a function has the same shape |
+| Only one of the two returns of `addCartItem` changed | The first add answered correctly, the second one raw | Look for every `return`, and send the same request twice |
+
+- Done well: handling the empty cart from the start, keeping `productId` in `select` so the second `populate` can work, a `reduce` that starts from `0` (it also covers an empty cart), and reusing `getCart` in `addCartItem` instead of copying it.
+- Good questions by the learner: why `isActive` is checked when adding but not when viewing, and why one missing variant does not stop the whole function. The answer to both: **when adding, refuse what is wrong; when viewing, show what you can and explain the problem.** One bad line must not hide four good ones.
+
+**How it is built, file by file (`modules/cart/`)**
+1. `cart.constants.js`: the two limits, shared by the model, Zod and the service.
+2. `cart.model.js`: one cart per user (unique `userId`), the lines embedded in it.
+3. `cart.validation.js`: the body of the POST.
+4. `cart.service.js`: `addCartItem` (gates 3 and 4, then the save) and `getCart` (read, filter, shape, add up).
+5. `cart.controller.js` and `cart.routes.js`: HTTP in and out, and the customer guard for the whole router.
+6. `catalog/variant.service.js`: `findPurchasableVariant`, because catalog owns the rule.
+
+**Review (`/review-task`, 2026-12-24): "Ready" after small fixes by the mentor**
+- No bug in the main flow.
+- `getCart` also skips a line whose **product** is missing: it is read after the variants, and an admin may delete it in between. Rare, but it would have been a `500`.
+- `variantId` comes first in each line, and `getCart` got its comments, including what it does not handle yet.
+- Considered, not done: `lean()` in `getCart` (faster reads, but the project uses it nowhere, and 50 lines at most do not need it); `updateOne` instead of `findOneAndUpdate` in `addCartItem`, now that the returned cart is only used as "did it match?" (the same result).
+
+**Verification**
+- Mentor: ESLint and Prettier clean. Both endpoints called through the real app with a fake database, 33 checks: every acceptance criterion, a price change, a deleted variant, and two first adds at the same moment (one line of 2). **The mentor ran nothing against the real database.**
+- Learner, in Postman: confirmed a new variant and the same request again, the GET after it, the empty cart of a new customer, quantity 11 (`400`) and an admin token (`403`).
+- Learner, not confirmed yet:
+  - Quantity `0`, `-1`, `1.5` -> `400`; more than the stock -> `409`.
+  - A hidden variant and an unknown id -> `404`.
+  - No token -> `401`.
+  - A second customer does not see the first one's lines.
+  - In Atlas, `carts` -> Indexes: `userId` is UNIQUE.
+
+**Concepts learned**
+- Intention vs sale; reading the price at view time; upsert; `$inc`, `$push`, `$ne` and the positional `$`; `400` vs `409`; nested `populate`; `filter` / `map` / `reduce` / `find`; Mongoose document vs plain object; one shape for one answer.
+
+**To study next:** MDN, `Array.prototype.map()`, `filter()` and `reduce()`. Then write `getCart` again from an empty function, starting from the JSON, and compare. After that, explain `addCartItem` line by line in your own words: most of it was written by the mentor.
+
+**Impact on other tasks**
+- P4-T03 completes the cart: change a quantity, remove, clear, and mark lines that are hidden, deleted or short of stock.
+- P4-T05 and P5-T01 check everything again before money is involved.

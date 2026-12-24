@@ -141,7 +141,7 @@ Usage counting: the quote only **reads** `usedCount < usageLimit` (a friendly ch
 | Field | Type | Rules |
 |---|---|---|
 | userId | ObjectId (ref User) | required, **unique** (one cart per user) |
-| items | [{ variantId, quantity }] | embedded, maximum line count; quantity is an integer from 1 to a per-line maximum |
+| items | [{ variantId, quantity }] | embedded, no `_id`, at most 50 lines; quantity is an integer from 1 to 10 |
 
 - **No price in the cart.** The cart is an intention, the price is read from the Variant when the cart is shown.
 - Stale lines (inactive variant, stock too low, price changed) are computed when the cart is read, not stored.

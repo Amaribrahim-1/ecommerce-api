@@ -754,6 +754,41 @@ Agreed with the learner (the mentor's three part 1 suggestions, accepted explici
 - P5-T01: the order stores `shippingFee` as a number (a snapshot), never a zone id.
 - P7-T05 (seed): can call `createShippingZone`.
 
+### Cart: add item and view cart (P4-T02)
+Agreed with the learner (the mentor's five part 1 suggestions, accepted explicitly). The learner wrote the first `findPurchasableVariant`, the start of `addCartItem`, and `getCart` in small steps; at the learner's request the mentor wrote the model, validation, controllers and routes, finished `addCartItem`, and applied the review fixes, the comments and this section. Sources through Context7: Mongoose docs (`populate.html` "Populating across multiple levels" and `match` / missing documents giving `null`; `validation.html` "Update Validators Only Run For Some Operations"; `tutorials/findoneandupdate.html` and `migrating_to_9.md`: `returnDocument: 'after'`), MongoDB Manual ("Upsert with Unique Index"; "$ (update)": not with upsert; `$ne` on an array).
+
+**Endpoints (customer only)**
+- `GET /api/v1/cart` and `POST /api/v1/cart/items`, in their own module `modules/cart/`. The guard is set once on the router. The cart is found from the token; no cart id or user id is ever read from the request, so there is no ownership check to forget.
+- **Both answer with the same shape:** `{ cart: { items: [{ variantId, title, sku, size, color, unitPrice, quantity, lineTotal }], subtotal } }`, money in piasters. `addCartItem` ends with `getCart(userId)`, so the shape is defined once. Accepted cost: the POST reads the cart and the catalog again after saving. Rejected: returning the stored cart (ids and quantities only, so the client needs a GET after every add).
+- **POST answers `200`, not `201`:** it may only increase a line that already exists.
+- **No cart yet -> `200` with an empty cart**, not `404`, and the GET does not create one.
+
+**What the cart stores**
+- `variantId` and `quantity` only. Price, title and SKU are read from the catalog on every view (P1-T08), so a price change shows at once and there is no copy to keep in sync.
+- Lines have no `_id`: a cart has one line per variant, so `variantId` identifies it (P4-T03 uses it in the path).
+
+**Rules of adding**
+- **The same variant again increases its line** (2 + 1 = 3). Rejected: replacing the quantity; that is the job of the PATCH in P4-T03.
+- **At most 10 units per line and 50 lines per cart** (`cart.constants.js`), practical limits for a store that sells to individuals. 11 in one body is `400` (the request itself is wrong); passing 10 by adding to what is there is `409` (a valid request that conflicts with the current cart).
+- **Not purchasable -> one `404` "Variant not found"** for an unknown id and for a hidden variant, product or category, so a customer cannot tell that something hidden exists. The rule lives in `catalog` (`findPurchasableVariant` in `variant.service.js`, returns the variant or `null`), because catalog owns the three flags.
+- **More than the stock -> `409` "Only 3 left in stock"**, counted on the line's **new total**, not on the amount sent. The maximum is checked first, so the message only shows a stock number below 10. Public product pages still show no numbers.
+
+**How it is saved**
+- Two conditional updates: `$inc` on the line if the variant is in the cart, otherwise `$push` guarded by `$ne`. The condition and the write are one step in MongoDB. Rejected: `cart.save()` on a copy read earlier, which can overwrite another request.
+- A first add creates the empty cart with an upsert whose filter is `userId` alone. The unique index on `userId` keeps it to one cart per customer.
+- The limits are checked in the service, because `$inc` skips update validators and `$push` does not validate the array itself.
+- **Known and accepted:** the checks read before the save, so two requests of one customer at the same moment can pass together and end above a limit. Nothing is reserved by a cart; the stock guarantee is the atomic deduction in P5-T02.
+
+**How it is shown**
+- One query on the cart with a nested `populate` (variant, then its product): three queries, whatever the number of lines.
+- **A line whose variant was deleted is left out**, so one deleted product cannot break the whole cart with a `500`. Temporary: P4-T03 marks it instead.
+- **Known gap until P4-T03:** a hidden variant, product or category still shows as a normal line and counts in the subtotal, and so does a line above the current stock.
+
+**Impact on other tasks**
+- P4-T03: the PATCH must check the new quantity against the same limits, stock and purchasable rule. Marking stale lines means `getCart` also reads `isActive` (variant, product, category) and `stock`, and the `filter` on deleted lines goes away. A deleted line still counts towards the 50, so the customer must be able to remove it.
+- P4-T05 and P5-T01 check the purchasable rule and the stock again: being in a cart proves nothing.
+- P2-T05 left open what happens when a customer with a cart becomes staff: the cart stays in the database, staff get `403`, and it is there again if they are moved back. Nothing to do.
+
 ## Open (the learner decides during `/plan-task`)
 - Transactions versus compensating steps for order creation.
 - Subfolders inside `catalog` (promised for the end of Phase 3, P3-T04): it now has 26 files. The mentor suggests staying flat, since the file prefix already gives every file one obvious home.
