@@ -144,7 +144,7 @@ Usage counting: the quote only **reads** `usedCount < usageLimit` (a friendly ch
 | items | [{ variantId, quantity }] | embedded, no `_id`, at most 50 lines; quantity is an integer from 1 to 10 |
 
 - **No price in the cart.** The cart is an intention, the price is read from the Variant when the cart is shown.
-- Stale lines (inactive variant, stock too low, price changed) are computed when the cart is read, not stored.
+- Stale lines are computed when the cart is read, not stored (P4-T03): each shown line has an `issue` (`null`, `unavailable`, `insufficient_stock`) and only lines without one count in the subtotal. A changed price is not marked, because no old price is stored.
 - One line per variant is **not** guaranteed by an index (a unique index does not apply inside one document). The service uses a conditional update (add the line only if the variant is not in the cart, otherwise increase the quantity). Accepted trade-off: a duplicate line is harmless, unlike overselling.
 - The cart is cleared inside the order-creation transaction.
 

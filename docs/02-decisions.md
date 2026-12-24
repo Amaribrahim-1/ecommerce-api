@@ -780,14 +780,47 @@ Agreed with the learner (the mentor's five part 1 suggestions, accepted explicit
 - **Known and accepted:** the checks read before the save, so two requests of one customer at the same moment can pass together and end above a limit. Nothing is reserved by a cart; the stock guarantee is the atomic deduction in P5-T02.
 
 **How it is shown**
-- One query on the cart with a nested `populate` (variant, then its product): three queries, whatever the number of lines.
-- **A line whose variant was deleted is left out**, so one deleted product cannot break the whole cart with a `500`. Temporary: P4-T03 marks it instead.
-- **Known gap until P4-T03:** a hidden variant, product or category still shows as a normal line and counts in the subtotal, and so does a line above the current stock.
+- One query on the cart with a nested `populate` (variant, then its product): three queries, whatever the number of lines (four since P4-T03, with the category).
+- **A line whose variant was deleted is left out**, so one deleted product cannot break the whole cart with a `500`. Replaced in P4-T03: the line is shown and marked `unavailable`.
+- **Known gap, closed in P4-T03:** a hidden variant, product or category still shows as a normal line and counts in the subtotal, and so does a line above the current stock.
 
 **Impact on other tasks**
 - P4-T03: the PATCH must check the new quantity against the same limits, stock and purchasable rule. Marking stale lines means `getCart` also reads `isActive` (variant, product, category) and `stock`, and the `filter` on deleted lines goes away. A deleted line still counts towards the 50, so the customer must be able to remove it.
 - P4-T05 and P5-T01 check the purchasable rule and the stock again: being in a cart proves nothing.
 - P2-T05 left open what happens when a customer with a cart becomes staff: the cart stays in the database, staff get `403`, and it is there again if they are moved back. Nothing to do.
+
+### Cart: update, remove, clear, stale lines (P4-T03)
+Agreed with the learner (all nine mentor suggestions of the three parts, accepted explicitly). At the learner's request the mentor wrote the validation, controllers and routes, finished `removeCartItem`, `clearCart` and `updateCartItem` after the learner's attempts, and applied the review fixes and this section. The learner wrote the `getCart` changes in small steps. Sources through Context7: Mongoose docs (`populate.md` "Transform populated documents" and "What If There's No Foreign Document?"; `validation.md` "Update Validators Only Run For Some Operations"; `migrating_to_6.md`: `exists()` gives `{ _id }` or `null`; the pages shown were for 9.13.4, installed 9.12.3), MongoDB Manual (`$pull` "Remove Items from an Array of Documents"; "$ (update)": the array must be in the query).
+
+**Endpoints (customer only, own cart)**
+- `PATCH /api/v1/cart/items/:variantId` (body: `quantity`), `DELETE /api/v1/cart/items/:variantId`, `DELETE /api/v1/cart`.
+- **All answer `200` with the whole cart**, like the GET and the POST, so the client gets the new subtotal without a second request. Rejected: `data: null`.
+- A variant that is not in this customer's cart -> `404`, also when it is only in somebody else's cart. The filter always holds `userId`.
+
+**Remove and clear**
+- Removing never asks whether the item can be bought: an item that was hidden or deleted must not be stuck in the cart.
+- **Clear empties `items` and keeps the document** (one cart per customer). Rejected: deleting it, only to create it again on the next add.
+- **Clearing an empty or missing cart -> `200`**: the customer wanted an empty cart and has one. Removing one named item that is not there is a `404` (the task asks for it).
+
+**Changing a quantity**
+- **`quantity` is the final number**, where the POST adds to it. Sending the same PATCH twice changes nothing more, and the maximum of 10 is fully checked by Zod (`400`).
+- **`0` -> `400`**, not "remove": removing has its own endpoint, and a client bug must not make a line vanish.
+- **In the cart but no longer purchasable -> `409` "This item is no longer available"** (the POST answers `404`). The line does exist in the cart; the message does not say what happened to the item.
+- **"Is it in the cart?" is checked first**, so a hidden id and an unknown id give the same `404`.
+- Lowering a quantity is refused too while it is still above the stock (3 to 2 when 1 is left).
+
+**Stale lines (the catalog changed after the item was added)**
+- **The cart reports and never corrects itself.** The customer decides, an item can come back, and a GET must not change data. Rejected: lowering quantities or dropping lines silently.
+- Each line has two more fields: **`issue`** (`null`, `unavailable`, `insufficient_stock`; `CART_LINE_ISSUES`) and **`availableQuantity`** (a number only with `insufficient_stock`, otherwise `null`, so the stock is not shown without a reason). Codes, not messages: the client chooses the text. Rejected: two booleans (they can contradict each other).
+- `unavailable` covers a hidden variant, product or category and a deleted one, and wins over short stock.
+- **`subtotal` = the lines without an issue.** Short-stock lines are out as well (the task leaves that open): checkout refuses them anyway, and counting only what is left would guess what the customer wants.
+- **Every line has the same fields**; what no longer exists is `null`. The populate `transform` keeps the id of a deleted variant, so the line can still be removed.
+- **Less than the task asks: a changed price is not marked.** The cart stores no price (P1-T08), so there is nothing to compare with. The current price is always shown. The cost: the customer is not told that it moved. Marking it would need a stored price and a rule for refreshing it.
+- One nested `populate` (variant, product, category): four queries, whatever the number of lines. `findPurchasableVariant` is not called per line (it would query for each of up to 50 lines), so the purchasable rule is written twice: there and in `getLineIssue`. Change both together.
+
+**Impact on other tasks**
+- P4-T05: refuse the quote when any line has an `issue`, and name those lines. The check runs again on fresh data: a cart seen an hour ago proves nothing.
+- P5-T01/T02: clearing the cart belongs inside the order transaction, so it needs the session; `clearCart` takes none today.
 
 ## Open (the learner decides during `/plan-task`)
 - Transactions versus compensating steps for order creation.

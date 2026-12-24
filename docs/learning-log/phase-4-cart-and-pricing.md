@@ -231,3 +231,104 @@ Prices in EGP here; the code uses piasters. `v42` costs 1200 with 3 in stock, `v
 **Impact on other tasks**
 - P4-T03 completes the cart: change a quantity, remove, clear, and mark lines that are hidden, deleted or short of stock.
 - P4-T05 and P5-T01 check everything again before money is involved.
+
+## 2026-12-24 - P4-T03 Cart: update, remove, clear, stale items
+
+The learner said they could not have done this task alone, and was lost twice in part 3: once when code came before the picture, once when three edits came in one message. What worked, again: the picture first, then one small edit, test it, then the next. The learner wrote the first version of every service function and all the `getCart` changes; at their request the mentor wrote the validation, controllers and routes and finished `removeCartItem`, `clearCart` and `updateCartItem`. Decisions: `docs/02-decisions.md`, "Cart: update, remove, clear, stale lines (P4-T03)".
+
+**The whole task in three lines**
+1. Take something out of the cart, or empty it.
+2. Change how many.
+3. Learn that something in the cart can no longer be bought.
+
+**Part 1: remove and clear**
+- The cart is one document, and a line is one object inside its `items` array. So removing a line is not a delete, it is an **update** of the cart:
+
+```js
+// before
+{ userId: 'mona', items: [{ variantId: 'v42', quantity: 3 }, { variantId: 'v40', quantity: 1 }] }
+// after removing v40
+{ userId: 'mona', items: [{ variantId: 'v42', quantity: 3 }] }
+```
+
+- `$pull` removes from an array the items that match a description: `{ $pull: { items: { variantId } } }` reads "from `items`, take out the one with this `variantId`". Left: the name of the array. Right: what the item looks like.
+- If nothing matches, `$pull` does nothing and gives no error. So `variantId` is written twice, with two jobs: in the **filter** it answers "is it in the cart?" (no -> `null` -> `404`), in the **`$pull`** it says which line goes.
+
+**Part 2: change the quantity**
+
+The cart has `v42: 3` and Mona sends `quantity: 2`:
+
+| Request | Means | Result |
+|---|---|---|
+| `POST /cart/items` | "add 2 more" (`$inc`) | 5 |
+| `PATCH /cart/items/v42` | "make it 2" (`$set`) | 2 |
+
+- The PATCH can be sent twice without harm; the POST cannot. The name for this is **idempotent**.
+- `items.$.quantity`: the `$` is "the line that the filter found". Without `items.variantId` in the filter, MongoDB does not know which line.
+- The order of the checks is a decision: "in your cart?" (`404`), then "still sold?" (`409`), then "enough stock?" (`409`), then save. Asking "still sold?" first would tell a stranger that a hidden item exists.
+- Why a second `404` after the save, when we already checked? The line can be removed from another tab between the check and the save.
+
+**Part 3: the shop changed while the cart waited**
+- You write a shopping list on Saturday and go on Thursday. The list is the same, the **shop** is not: one pair left of the first shoe, the second is no longer sold. The list cannot tell you. A shop assistant looks at the list, then at the shelf, and tells you. The list is the cart, the shelf is the catalog, and **the assistant is `getCart`**.
+
+| Line | Shelf | `issue` | `availableQuantity` | Counted |
+|---|---|---|---|---|
+| `v40` x 1 | 50 left | `null` | `null` | yes |
+| `v42` x 2 | 1 left | `insufficient_stock` | 1 | no |
+| `v45` x 1 | hidden by the admin | `unavailable` | `null` | no |
+| `v77` x 1 | deleted | `unavailable` | `null` | no |
+
+- "Still sold?" comes before "enough?". Otherwise Mona lowers the quantity to 1, and only then hears that it is not sold at all.
+- **The deleted product.** `populate` is a clerk who takes each id and puts the item's card in its place. No card for `v77`: he leaves `null`, and the id is lost, so Mona could never remove that line. `transform: (doc, id) => doc ?? id` tells him: "if there is no card, leave the id".
+- **How does the user know what to do?** They never see this JSON. The frontend reads `issue` and shows "only 1 left" or "no longer available" with a remove button, which sends the DELETE with that `variantId`.
+
+**Why `null` and not a missing field** (the learner's question)
+- JSON drops `undefined`, so a missing `unitPrice` could mean "no price", "the backend forgot it" or "I misspelled it". `null` says: the field exists and is empty on purpose. It is about clarity; nothing was broken.
+- `lineTotal` is different, that one prevents a bug: no price times a quantity is `NaN`, and `1100 + NaN` is `NaN`. Postman showed `null` only because JSON turns `NaN` into `null`.
+
+**Mistakes made, and what each one teaches**
+
+| Mistake | What happened | Remember |
+|---|---|---|
+| `findOneAndDelete({ userId, variantId })` to remove a line | Always `404`; with a "fixed" filter it would have deleted the **whole cart** | Ask first: am I deleting a document, or editing one? |
+| `'variant.id'`, then `'variant._id'` in the filter | Never matches, always `404`, no error | Write the stored document down and walk from the outside in: `items`, then `variantId` |
+| `{ $pull: { 'items.variantId': null } }` | Did not say which line | `$pull: { array: description }` |
+| Filter with `userId` only | The cart is always found, so the `404` can never happen | The filter must contain what you want to know |
+| `throw new AppError('Cart not found', 200)` | An error with a success status | If nothing is wrong, throw nothing |
+| No `return` in the service | The controller sends `data: {}` | Follow the value: service -> controller -> response |
+| `(userId, { variantId, newQuantity })`, called with three separate values | Both `undefined`, always `404` | Before writing a function, look at how it is called |
+| `getLineIssue()` outside the `map`, with no arguments | One answer (`unavailable`) for every line | A question about each line belongs inside the `map` |
+| `return item.issue ? 0 : ...` in `reduce` | Erased everything added so far | To skip an item in `reduce`, return `sum` unchanged |
+| Putting the returned object in `issue` | `issue: { issue: ... }`, while the subtotal still looked right | Read the whole response, not only the number |
+
+- Done well: `$set` with `items.$.quantity` right on the first try, all the checks before the save, the third `populate` level written without help, and testing each step before the next.
+- The learner's own idea, kept because it is better than the mentor's plan: `getLineIssue` returns `issue` **and** `availableQuantity`. The place that knows the problem also says how many are left.
+
+**How it is built, file by file (`modules/cart/`)**
+1. `cart.constants.js`: `CART_LINE_ISSUES`.
+2. `cart.validation.js`: `quantitySchema`, shared by add and update; `updateCartItemSchema`; `cartItemParamsSchema` for the path.
+3. `cart.service.js`: `removeCartItem`, `clearCart`, `updateCartItem`, `ensureEnoughStock` (shared with `addCartItem`), `getLineIssue`, and `getCart` with the wider `populate`.
+4. `cart.controller.js`, `cart.routes.js`: the three endpoints, behind the router's customer guard.
+
+**Review (`/review-task`, 2026-12-24): "Ready"**
+- No bug found in the final code.
+- Mentor fixes: comments that still described the old behavior (deleted lines left out, hidden lines not handled, what `getLineIssue` returns), braces around the short-stock `if`, comments on `transform` and on `null`, and two old notes in `cart.model.js` and `product.service.js`.
+- Known and accepted: the purchasable rule is now in two places (`findPurchasableVariant` and `getLineIssue`). The second works on data already loaded, so 50 lines do not become over 100 queries.
+
+**Verification**
+- Mentor: ESLint and Prettier clean. All five cart endpoints called through the real app and real Mongoose with the collections replaced by arrays, 52 checks, all passing. **The mentor ran nothing against the real database.**
+- Learner, in Postman: said parts 1 and 2 work (the cases were not listed). Part 3: saw lines of a removed product as `unavailable` with subtotal 0. In that test the product was gone but its variants were still in the database; `DELETE /admin/products/:id` removes both, so it was probably deleted by hand in Atlas (leftover variants to clean up).
+- Learner, not confirmed yet:
+  - Hide a variant, then its product, then its category: `unavailable`, out of the subtotal, and back to normal when shown again.
+  - Lower the stock below the quantity: `insufficient_stock` with the number left.
+  - Delete a product through the API (stock 0 first): only `variantId` and `quantity` are left, the details are `null`; then remove that line -> `200`.
+
+**Concepts learned**
+- Deleting a document vs editing it; `$pull`; `$set` vs `$inc`; idempotent requests; the order of checks as a decision; stale data; reporting vs correcting; codes vs messages; populate `transform`; `?.` and `??`; `undefined` vs `null` vs `NaN`; one shape for every line.
+
+**To study next:** the MongoDB Manual page of `$pull` (first two examples). Then write `removeCartItem` again from an empty function and explain out loud why `variantId` is in it twice.
+
+**Impact on other tasks**
+- P4-T04 (coupons) does not depend on the cart: the same admin CRUD shape as the shipping zones, so a good one to write alone.
+- P4-T05 reads the cart and refuses the quote when a line has an `issue`.
+- P5-T01 checks everything again and clears the cart inside the order transaction.
