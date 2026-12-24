@@ -13,9 +13,10 @@ const cartItemSchema = new mongoose.Schema(
       ref: 'Variant',
       required: true,
     },
-    // min and max guard save() and $push only: update validators never run on
-    // $inc, even with runValidators (Mongoose docs, "Update Validators Only
-    // Run For Some Operations"), so the service checks the new total itself.
+    // min and max guard save(), $push and $set only: update validators never
+    // run on $inc, even with runValidators (Mongoose docs, "Update Validators
+    // Only Run For Some Operations"), so the service checks the new total
+    // itself.
     quantity: {
       type: Number,
       required: true,
