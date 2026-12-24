@@ -5,8 +5,8 @@
 //
 // Naming: "<entity>.<what happened>", so the name says what it is about
 // (user.status_changed and a later order.status_changed never mix).
-// Each later task adds its own actions here (P4-T04: coupons, P6: order
-// status, ...): only what is used today, like the User fields.
+// Each later task adds its own actions here (P6: order status, ...): only what
+// is used today, like the User fields.
 export const AUDIT_ACTIONS = Object.freeze({
   USER_ROLE_CHANGED: 'user.role_changed',
   USER_STATUS_CHANGED: 'user.status_changed',
@@ -18,6 +18,8 @@ export const AUDIT_ACTIONS = Object.freeze({
   SHIPPING_ZONE_CREATED: 'shipping_zone.created',
   SHIPPING_ZONE_FEE_CHANGED: 'shipping_zone.fee_changed',
   SHIPPING_ZONE_DELETED: 'shipping_zone.deleted',
+  COUPON_CREATED: 'coupon.created',
+  COUPON_CHANGED: 'coupon.changed',
 });
 
 // The model name of the changed document. entityType + entityId together point
@@ -27,6 +29,7 @@ export const AUDIT_ENTITY_TYPES = Object.freeze({
   PRODUCT: 'Product',
   VARIANT: 'Variant',
   SHIPPING_ZONE: 'ShippingZone',
+  COUPON: 'Coupon',
 });
 
 // Why a stock change happened. The audit log is the stock ledger (P1-T08), so
