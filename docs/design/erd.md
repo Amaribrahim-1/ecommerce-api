@@ -130,7 +130,7 @@ erDiagram
         int minSubtotal
         date startsAt
         date expiresAt
-        int usageLimit "null = unlimited"
+        int usageLimit "absent = unlimited"
         int usedCount "server managed"
         boolean isActive
     }

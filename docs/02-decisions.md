@@ -202,7 +202,9 @@ src/
                              catalog and addresses), positiveIntFromQuery.js
                              (P3-T06, pagination and price filters),
                              arrayOf.js, wholeNumber.js (P4-T01, moved from
-                             catalog when shipping needed them)
+                             catalog when shipping needed them),
+                             isoDateTime.js (P4-T04, moved from audit when
+                             coupons needed it)
     utils/                   buildMergePatchUpdate.js (PATCH body -> $set/$unset, P3-T03)
     email/                   sendEmail.js (the only file that talks to Resend, P2-T07)
     constants/               roles.js, governorates.js (P2-T09)
@@ -239,6 +241,9 @@ src/
                              shippingZone.validation.js, shippingZone.service.js,
                              shippingZone.controller.js,
                              shippingZone.admin.routes.js (P4-T01)
+    coupons/                 coupon.constants.js, coupon.model.js, coupon.validation.js,
+                             coupon.service.js, coupon.controller.js,
+                             coupon.admin.routes.js (P4-T04)
     ...
 scripts/                     seed and other scripts, outside src
 ```
@@ -821,6 +826,48 @@ Agreed with the learner (all nine mentor suggestions of the three parts, accepte
 **Impact on other tasks**
 - P4-T05: refuse the quote when any line has an `issue`, and name those lines. The check runs again on fresh data: a cart seen an hour ago proves nothing.
 - P5-T01/T02: clearing the cart belongs inside the order transaction, so it needs the session; `clearCart` takes none today.
+
+### Coupons, admin side (P4-T04)
+Agreed with the learner (the mentor's suggestions for the three parts, accepted; two small rules marked below were added by the mentor in the review). The learner wrote `getCoupon`, the first `updateCoupon` and its two type rules; at their request the mentor wrote the rest of the code, the review fixes and this section. Sources through Context7: Zod 4 docs (zod.dev/api: discriminated unions, objects strip unknown keys, `.refine()` with `path`, `abort`, ISO datetimes, `.partial()`), Mongoose docs (`validation.html` "Update Validators and `this`"; `api/schematype.html` `immutable()`; `documents.html`; `api/connection.html` `transaction()`; `api/model.html` `create()` and `findById()`), MongoDB Manual ("In-progress Transactions and Write Conflicts").
+
+**Module and endpoints (admin only)**
+- **Own module `modules/coupons/`** (`coupon.*` files): a coupon knows nothing about products or carts; checkout will use it, like shipping. Mounted at `/admin/coupons`, with the guard set once on the router.
+- `POST /`, `GET /` (P2-T05 pagination, newest first), `GET /:id`, `PATCH /:id`. **No DELETE:** stopping is `PATCH { isActive: false }`, as on products and zones, and an order points to its coupon to give the use back when it is cancelled (P5-T05). Rejected: a DELETE that only deactivates (it would not do what it says).
+
+**Fields**
+- **Code: English letters and digits, 3 to 20, stored uppercase**, plain unique index (duplicate -> `409` from the global handler). Customers type it from an ad. Rejected: hyphens (`SAVE10` and `SAVE-10` would both exist), any text.
+- **`percent`: value 1 to 100, optional `maxDiscount`. `fixed`: value in piasters, `maxDiscount` refused** (`400`, not ignored: the admin would think there is a cap). Two Zod schemas in a `z.discriminatedUnion` on `type`.
+- **`startsAt` and `expiresAt` are required**, full ISO date and time (the rule of the audit filter, now shared in `common/validators/isoDateTime.js`). The end is after the start.
+- **`expiresAt` in the past -> `400`** on create: a typing mistake (the wrong year). `startsAt` in the past is fine. *Added in the review:* the same rule when a PATCH really changes `expiresAt`.
+- **"No limit" = the field is not stored** (`usageLimit`, `maxDiscount`), like every optional field here. `data-model.md` said `null` for `usageLimit`; `wholeNumber` refuses `null`. In a PATCH, `null` removes the limit.
+- **`usedCount` in a body -> `400`**, on create and on edit (same rule as `stock` on a variant).
+
+**List filter: `?status=active` or `?status=expired`**
+- Calculated on each request from the dates, never stored: a stored flag would need somebody to change it when the time comes.
+- **`active` = works right now:** `isActive`, started, not over. `isActive: true` alone only means "the admin did not stop it".
+- **`expired` = `expiresAt <= now`**, stopped or not. At the exact moment of `expiresAt` a coupon is expired, so it is never in both lists.
+- A coupon that reached its usage limit **stays in `active`**: both numbers are visible, a cancelled order can free a use, and the real check is at checkout.
+- Not started and stopped coupons are visible in the full list only. Rejected for now: `scheduled` and `inactive` (can be added without breaking anything).
+
+**Editing**
+- **After the first use (`usedCount > 0`) the terms are locked:** `value`, `maxDiscount`, `minSubtotal`, `startsAt` -> `409`. `usageLimit`, `expiresAt` and `isActive` stay open. Old orders are safe either way (they keep a copy), but one code must not mean two offers: "what did SAVE10 cost us?" would have no clear answer. Rejected: everything open; everything closed.
+- **`code` and `type` never change** (`400`, and `immutable` in the model), like the SKU. A client that sends its whole form back leaves these two and `usedCount` out.
+- **`usageLimit` below `usedCount` -> `409`** with the number of uses. Equal is accepted ("no more uses").
+- **Only real changes count.** A field sent with its current value is ignored: it is not refused on a used coupon and writes no audit entry. Nothing changed at all -> `200` with the coupon as it is.
+- **Rules that need a second field are checked in the service** (`ensureChangesAllowed`), because Zod sees only what was sent: `value: 500` is fine for a fixed coupon and wrong for a percent one. *Added in the review:* the dates are checked only when a date changes, so nothing can block `{ isActive: false }`.
+- Read, check, update and audit in one transaction: if an order uses the coupon after our read, the update gets a write conflict and the callback runs again with the new `usedCount`.
+
+**Audit**
+- `coupon.created` (`after`: the terms, limits and dates) and one action for every edit, `coupon.changed` (`before`/`after`: the changed fields only; `null` = no limit). Wider than the task asks (value, limits, deactivation): dates and starting again are recorded too.
+
+**Known and accepted**
+- "Percent is at most 100" and the other two-field rules are not in the Mongoose schema, so `Coupon.create()` alone would accept a 500% coupon. Every writer goes through the Zod schema first, the seed included.
+
+**Impact on other tasks**
+- P4-T06: use the same date rule as `buildStatusFilter` (`startsAt <= now < expiresAt`). `maxDiscount` may be absent.
+- P5-T02: the conditional update must accept a coupon **without** `usageLimit`: the plain condition `usedCount < usageLimit` does not cover a missing field.
+- P5-T05: takes the use back through `couponId`, which always exists (no DELETE).
+- P7-T05 (seed): parse with `createCouponSchema`, then `createCoupon`.
 
 ## Open (the learner decides during `/plan-task`)
 - Transactions versus compensating steps for order creation.

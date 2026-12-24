@@ -332,3 +332,136 @@ The cart has `v42: 3` and Mona sends `quantity: 2`:
 - P4-T04 (coupons) does not depend on the cart: the same admin CRUD shape as the shipping zones, so a good one to write alone.
 - P4-T05 reads the cart and refuses the quote when a line has an `issue`.
 - P5-T01 checks everything again and clears the cart inside the order transaction.
+
+## 2026-12-24 - P4-T04 Coupons (admin CRUD)
+
+The learner said they did not know how to do this task at all, so this entry explains it from zero. What worked: one small edit, copy-paste requests for Postman, then the next edit. What did not: three ideas in one message, and "smaller than" without saying **what** is smaller. The learner wrote `getCoupon`, the first `updateCoupon` and the two type rules; at their request the mentor wrote the rest. Decisions: `docs/02-decisions.md`, "Coupons, admin side (P4-T04)".
+
+**The whole task in three lines**
+1. The admin creates a coupon: how much it takes off, from when to when, how many times.
+2. The admin looks at the coupons: which work now, which are over.
+3. The admin changes one, or stops it.
+
+No customer uses a coupon yet. That is P4-T06 (the discount) and P5-T02 (counting the use).
+
+**The two types**
+
+| Code | Stored | Cart of 500 EGP | Cart of 3000 EGP |
+|---|---|---|---|
+| `SAVE10` | `percent`, `value: 10`, `maxDiscount: 20000` | 50 off | 10% is 300, the cap is 200, so **200** off |
+| `MINUS50` | `fixed`, `value: 5000` | 50 off | 50 off |
+
+- Money is in piasters, so 20000 is 200 EGP.
+- **The same field means two things:** `value: 10` is 10% in one coupon and 10 piasters in the other. Almost every rule of this task comes from that sentence.
+
+### Part 1: create
+
+**The path of one request**
+
+| Step | File | Its question |
+|---|---|---|
+| 1 | `coupon.admin.routes.js` | Are you logged in, and an admin? (`401`, `403`) |
+| 2 | `coupon.validation.js` | Is the body correct? (`400`) |
+| 3 | `coupon.controller.js` | None: it hands the data to the service and sends the answer |
+| 4 | `coupon.service.js` | Save the coupon and who made it |
+| 5 | the unique index in MongoDB | Is the code taken? (`409`) |
+
+**Rules that depend on `type`**
+- At a clinic, the receptionist first asks "child or adult?", then gives you the right form. `z.discriminatedUnion('type', [...])` is the receptionist: it reads `type`, then checks the body with that type's form only.
+- `z.object` throws away a field it does not know, **silently**. So `maxDiscount` on a fixed coupon is refused on purpose (`z.never`): otherwise the admin gets `201` and believes there is a cap.
+
+**The transaction in `createCoupon`**
+- Two writes: the coupon, and the audit entry that says who made it. If the server dies between them, there is a coupon worth money and nobody knows who made it.
+- A transaction is a deal: both are written, or neither. `session` is the number of the deal; a write without it is outside the deal and would stay even if the deal is cancelled.
+- `Coupon.create([data], { session })`: Mongoose accepts options only when the first argument is an array. It answers with an array too, so `const [coupon] =` takes the first item.
+
+**Who stops two coupons with one code?** Not Zod (it sees one request) and not an `if` in the service (two admins at the same moment would both hear "free"). Only the unique index, because the check and the save are one step there.
+
+### Part 2: list, and "expired" is not stored
+
+- Nobody writes "expired" on a milk carton on the day it goes bad. You read the date and compare it with today. The coupon is the same: two dates, compared with **now** on every request.
+- A stored `isExpired` would need somebody to turn it on at midnight.
+
+**The confusing part: which side is smaller?** The learner read `startsAt: { $lte: now }` as "now is smaller than the start" and concluded, correctly for that reading, that the rule was upside down. MongoDB starts with the **field**, so the question is about the field:
+
+| Code | Read it as | Shop opens at 10, closes at 22 |
+|---|---|---|
+| `startsAt: { $lte: now }` | `startsAt <= now` | at 9: `10 <= 9` no, still closed. At 14: `10 <= 14` yes, opened |
+| `expiresAt: { $gt: now }` | `expiresAt > now` | at 14: `22 > 14` yes, not closed yet. At 23: `22 > 23` no, closed |
+
+- Both together: `startsAt <= now < expiresAt`. Now is between the opening and the closing.
+- **When a comparison looks upside down, put numbers in place of the names and read it again.**
+- `isActive` is the "closed today" sign the owner hangs on the door. `SAVE10` has `isActive: true` on 24 December, but it does not work before 1 January.
+- `now` is read inside the function. At the top of the file it would be read once, when the server starts, and no coupon would ever expire.
+- `find` and `countDocuments` get the same filter, or the page says "10 coupons" and shows 2.
+
+### Part 3: edit and stop
+
+**Why Zod is not enough here.** The admin edits `SAVE10`, wants 50 and types 500. The body is only `{ "value": 500 }`. Zod sees a number and does not know which coupon it is for: on `MINUS50` it is 5 EGP and fine, on `SAVE10` it is a 500% discount. Only the database knows the type. So: **look first, then change.**
+
+| Checked by Zod (one value alone) | Checked by the service (needs the stored coupon) |
+|---|---|
+| a whole number above 0 | a percent is at most 100 |
+| a real date | the end is after the start |
+| `code`, `type`, `usedCount` not allowed | no cap on a fixed coupon |
+| | locked after the first use; limit not below the uses |
+
+**What `updateCoupon` does, in order**
+1. `getCoupon`: the stored coupon, or `404`.
+2. `pickRealChanges`: a form often sends every field back after one edit. Keep only what is really different.
+3. `ensureChangesAllowed`: the right side of the table above.
+4. Update. `null` means "remove this limit" (`buildMergePatchUpdate`).
+5. `recordAudit`: only the changed fields, before and after.
+6. All of it in one transaction.
+
+**Why lock a used coupon?** 40 people used `SAVE10` at 10%. If it becomes 50%, their orders are safe (each keeps a copy), but the code now means two offers. A new offer gets a new code. Making it longer, giving it more uses or stopping it is always allowed.
+
+**Three traps in the code**
+
+| Trap | Why | What we do |
+|---|---|---|
+| `dateA !== dateB` is true for the same time | Two `Date` objects are two boxes with the same paper inside; `!==` compares the boxes | Compare `getTime()`, which is a number |
+| `null < 40` is true | In this comparison JavaScript reads `null` as 0, so "remove the limit" would be refused | `changes.usageLimit &&` first |
+| `{ ...coupon }` loses the fields | A Mongoose document is not a plain object | Read `coupon.type` directly, or use `toObject()` |
+
+**Mistakes made, and what each one teaches**
+
+| Mistake | What happened | Remember |
+|---|---|---|
+| `getCoupon` was written with the name `createCoupon` | The app did not start: "Identifier 'createCoupon' has already been declared" | After copying a function, change the name first. The error message had the answer in it |
+| No `return` at the end of `updateCoupon` | The change is saved, but the answer has no coupon | The same mistake as in P4-T03. Before testing, ask: what does this function give back? |
+| Update first, look later | `value: 500` was saved on `SAVE10` | A check after the save is too late |
+| `new AppError('...', 400)` with the dots left in | The admin would read "..." | An error message must say what is wrong and what is allowed |
+
+- Done well: the body of `getCoupon` was right on the first try, and so were both type conditions, written from a sentence in words.
+
+**How it is built, file by file (`modules/coupons/`)**
+1. `coupon.constants.js`: the two types, the two list filters, the code limits, the locked fields.
+2. `coupon.model.js`: the fields, `unique` on `code`, `immutable` on `code` and `type`.
+3. `coupon.validation.js`: the create schema (two forms), the update schema (every field optional), the list query.
+4. `coupon.service.js`: `createCoupon`, `listCoupons`, `getCoupon`, `updateCoupon` and their small helpers.
+5. `coupon.controller.js`, `coupon.admin.routes.js`: four endpoints behind one admin guard.
+6. Outside the module: two audit actions, one line in `routes.js`, and `common/validators/isoDateTime.js`, moved out of the audit module because two modules use it now.
+
+**Review (`/review-task`, 2026-12-24): "Ready" after the mentor's fixes**
+- A PATCH could move `expiresAt` into the past, which the create refuses. Now refused in both.
+- The dates were checked on every PATCH, even `{ isActive: false }`, so a coupon with broken dates could not be stopped. Now only when a date changes.
+- The comment in `coupon.model.js` said the two-field rules live in Zod only. Corrected, with a note for scripts. Imports of the service put in the project's order.
+
+**Verification**
+- Mentor: ESLint and Prettier clean. All four endpoints called through the real app, Zod and Mongoose validation, with the collections replaced by arrays: 76 checks, all passing. **The mentor ran nothing against the real database**, so the unique index, the rollback and the write conflict were not seen working for real.
+- Learner, in Postman: created both coupons; the list and the single coupon ("all fine", cases not listed); stopped and restarted a coupon, before the rules of part 3 were finished.
+- Learner, not confirmed yet:
+  - Atlas: the index on `coupons.code` is UNIQUE.
+  - `value: 500` on `SAVE10` and `maxDiscount` on `MINUS50` -> `400`.
+  - With `usedCount` set to 40 by hand in Atlas: `value: 20` -> `409`, `usageLimit: 30` -> `409`, `usageLimit: 150` -> `200`. Set it back to 0.
+  - `GET /admin/audit-logs?action=coupon.changed`: only the edits that succeeded, with before and after.
+
+**Concepts learned**
+- Discriminated union; stripped vs refused fields; calculated vs stored state; reading a MongoDB condition from the field's side; partial update and why it needs the stored document; immutable, locked and open fields; `400` (the input is wrong) vs `409` (the input is fine, the current state does not allow it); comparing dates; `null` in comparisons.
+
+**To study next:** the "Discriminated unions" part of the Zod docs and `immutable` in the Mongoose SchemaType page. Then close the code and say the six steps of `updateCoupon` out loud, with the reason for their order. After that, write `ensureChangesAllowed` again from an empty function.
+
+**Impact on other tasks**
+- P4-T05 (quote without a coupon) does not need this task. P4-T06 reads the coupon and calculates the discount.
+- P5-T02 adds 1 to `usedCount` and must handle a coupon with no `usageLimit`. P5-T05 takes the 1 back.

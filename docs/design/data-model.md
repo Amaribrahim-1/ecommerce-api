@@ -41,8 +41,8 @@ Append-only record of who changed what and when.
 |---|---|---|
 | actorId | ObjectId (ref User) | required |
 | actorRole | String | role at the time of the action (it can change later) |
-| action | String enum | `<entity>.<what happened>`. Built in P2-T10: `user.role_changed`, `user.status_changed`; P3-T02: `product.created`; P3-T03: `product.deleted`; P3-T04: `variant.created`, `variant.price_changed`; P3-T05: `variant.stock_adjusted`; P4-T01: `shipping_zone.created`, `shipping_zone.fee_changed`, `shipping_zone.deleted`. Planned (each added by its task): `coupon.created`, `coupon.changed`, `order.status_changed`, `order.payment_status_changed` |
-| entityType | String enum | the model name: `User` (P2-T10), `Product` (P3-T02), `Variant` (P3-T04), `ShippingZone` (P4-T01); later `Coupon`, `Order` |
+| action | String enum | `<entity>.<what happened>`. Built in P2-T10: `user.role_changed`, `user.status_changed`; P3-T02: `product.created`; P3-T03: `product.deleted`; P3-T04: `variant.created`, `variant.price_changed`; P3-T05: `variant.stock_adjusted`; P4-T01: `shipping_zone.created`, `shipping_zone.fee_changed`, `shipping_zone.deleted`; P4-T04: `coupon.created`, `coupon.changed`. Planned (each added by its task): `order.status_changed`, `order.payment_status_changed` |
+| entityType | String enum | the model name: `User` (P2-T10), `Product` (P3-T02), `Variant` (P3-T04), `ShippingZone` (P4-T01), `Coupon` (P4-T04); later `Order` |
 | entityId | ObjectId | required |
 | before, after | Mixed | old and new values (only the changed fields) |
 | reason | String enum | `STOCK_REASONS` (P3-T05): `initial_stock`, `restock`, `damaged`, `lost`, `correction`; P5 adds `order_placed`, `order_cancelled` (written by order code only). Required when `action` is `variant.stock_adjusted`, absent otherwise |
@@ -125,17 +125,19 @@ A governorate in no active zone means no delivery there. Orders and quotes match
 ## Coupon (collection `coupons`)
 | Field | Type | Rules |
 |---|---|---|
-| code | String | required, **unique**, trimmed, uppercase |
-| type | String enum | `percent` or `fixed` |
+| code | String | required, **unique**, trimmed, uppercase, 3 to 20 English letters and digits, `immutable` |
+| type | String enum | required, `percent` or `fixed`, `immutable` |
 | value | Number | percent: integer 1 to 100; fixed: integer piasters > 0 |
-| maxDiscount | Number | integer piasters, percent coupons only |
+| maxDiscount | Number | optional, integer piasters > 0, percent coupons only; absent means no cap |
 | minSubtotal | Number | integer piasters, default `0` |
-| startsAt, expiresAt | Date | `expiresAt > startsAt` |
-| usageLimit | Number or `null` | `null` means unlimited |
+| startsAt, expiresAt | Date | required, `expiresAt > startsAt` |
+| usageLimit | Number | optional, integer >= 1; absent means unlimited |
 | usedCount | Number | default `0`, changed only by the server |
 | isActive | Boolean | default `true` |
 
-Usage counting: the quote only **reads** `usedCount < usageLimit` (a friendly check). The guarantee is one conditional atomic update when the order is created (filter: active, inside the dates, `usedCount < usageLimit`; update: `$inc usedCount`). Cancelling the order does `$inc -1` in the cancellation transaction. The order stores a **snapshot** of the coupon (see Order).
+A coupon works while `isActive` and `startsAt <= now < expiresAt`; "expired" is calculated, never stored. After the first use, `value`, `maxDiscount`, `minSubtotal` and `startsAt` are locked. Coupons are never deleted, only stopped (`isActive: false`).
+
+Usage counting: the quote only **reads** `usedCount < usageLimit` (a friendly check). The guarantee is one conditional atomic update when the order is created (filter: active, inside the dates, `usedCount < usageLimit` or no `usageLimit` at all; update: `$inc usedCount`). Cancelling the order does `$inc -1` in the cancellation transaction. The order stores a **snapshot** of the coupon (see Order).
 
 ## Cart (collection `carts`)
 | Field | Type | Rules |
