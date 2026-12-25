@@ -465,3 +465,74 @@ No customer uses a coupon yet. That is P4-T06 (the discount) and P5-T02 (countin
 **Impact on other tasks**
 - P4-T05 (quote without a coupon) does not need this task. P4-T06 reads the coupon and calculates the discount.
 - P5-T02 adds 1 to `usedCount` and must handle a coupon with no `usageLimit`. P5-T05 takes the 1 back.
+
+## 2026-12-26 - P4-T05 Pricing service and checkout quote (no coupon)
+
+The learner wrote the address step, the zone query, the first total and `discount` in the formula, one small step at a time. At their request the mentor wrote the validation, controller and routes, the shape of the answer and the two cart checks. Decisions: `docs/02-decisions.md`, "Checkout quote, no coupon (P4-T05)".
+
+**The whole task in three lines**
+1. Mona has a cart of 500 EGP and picks one of her saved addresses.
+2. The server finds what delivery there costs (50) and answers: you will pay 550.
+3. If something in the cart cannot be bought, it refuses and says which line.
+
+A quote is an answer, not an order. Nothing is stored.
+
+**How one id becomes a price**
+
+| You have | You look in | You get |
+|---|---|---|
+| `addressId` | Mona's own `addresses` (already loaded with the user) | the address, with `governorate: 'cairo'` |
+| `cairo` | the active zones | the zone whose `governorates` has `cairo` in it |
+| the zone | itself | `fee: 5000` |
+
+- **The governorate is the link** between an address and a zone: the same code is written in both. This is why it comes from a fixed list. If everybody typed it their own way, nothing would match.
+- Mona never sees or sends the name of the zone; it is a name for the admin.
+
+**Questions the learner asked**
+
+| Question | Answer |
+|---|---|
+| Does the address come in the body? | Only its id. The form was filled earlier, when she saved the address (P2-T09). Here she only picks one |
+| How do I search inside an array? | Like any other field: `{ tags: 'red' }` means "the array has `red` in it". `{ tags: ['red'] }` means "the array is exactly `['red']`", which is usually a mistake |
+| Where does the discount come from? | Nowhere yet: it is a `0` we write. It holds the place for the coupon, so P4-T06 changes one line and the answer keeps its shape |
+| Did we not already handle bad lines in the last task? | Half of it. `GET /cart` **reports** the problem (she is looking). The quote **refuses** because of it (she is paying) |
+
+**Why refuse a bad line, when `getCart` already leaves it out of the subtotal?** A cart with shoes for 500 and a sold-out bag for 300 would give a quote of 550. It looks right, there is no error, and Mona believes she is buying both. A wrong answer that looks right is worse than an error, because nobody goes looking for it.
+
+**Mistakes made, and what each one teaches**
+
+| Mistake | What happened | Remember |
+|---|---|---|
+| `return total` only | The client gets `"quote": 55000` and cannot show where it came from | Write the JSON you want first, then the function |
+| `new AppError('', 409)` | The customer is refused and not told why | An error message is written for the person who reads it |
+| "I wrote the empty cart check", but it was not in the file | It would have been reviewed and committed without it | Before you say "done", look at the file on disk (`git diff`) |
+
+- Done well: both conditions of the zone query right on the first try (`governorates` and `isActive`), `await` only where it is needed, and the steps in the right order.
+- The learner's own choice, kept because it is simpler than the mentor's plan: the zone function throws the `409` itself instead of returning `null`.
+
+**How it is built, file by file**
+1. `checkout/checkout.validation.js`: the body, `addressId` only.
+2. `checkout/pricing.service.js`: `priceCart`, the only calculation. First it loads (address, zone, cart), then it refuses, then it adds up.
+3. `checkout/checkout.controller.js`, `checkout.routes.js`: `POST /quote` behind the customer guard.
+4. `shipping/shippingZone.service.js`: `findShippingZoneOrThrow`. `users/address.service.js`: `findAddressOrThrow` is exported now.
+
+**Review (`/review-task`, 2026-12-26): "Ready"**
+- No bug found.
+- Mentor polish: `findShippingZoneByGovernorate` renamed to `findShippingZoneOrThrow` (the name says that it throws, like `findAddressOrThrow`); comments on both service functions; the comments about `details` in `AppError` and `sendError` no longer say "validation only".
+
+**Verification**
+- Mentor: ESLint and Prettier clean. The endpoint called over HTTP through the real app, with the database reads replaced by fake data: 18 checks, all passing. **The mentor ran nothing against the real database.**
+- Learner, in Postman: part 1 "all fine" (cases not listed).
+- Learner, not confirmed yet (part 2):
+  - `DELETE /cart`, then the quote -> `409`.
+  - Stock lowered below the quantity, and a second variant hidden -> `409` with both in `details`.
+  - Those lines removed -> `200`.
+
+**Concepts learned**
+- One source of truth for a calculation; loading data vs calculating; a service that does not know `req`; querying an array; a code as a link between two collections; reporting vs refusing; `400` vs `409`; ownership by searching only inside the user's own data.
+
+**To study next:** the MongoDB Manual page "Query an Array". Then write `priceCart` again from an empty function, in three blocks: load, refuse, add up.
+
+**Impact on other tasks**
+- P4-T06 changes `discount` in `priceCart`.
+- P5-T01 calls `priceCart` again when the order is placed, because a price may change after the quote.

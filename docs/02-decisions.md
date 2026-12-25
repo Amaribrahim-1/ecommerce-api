@@ -101,7 +101,7 @@
 ### Response and error shape (P1-T05)
 - **Success:** `{ "status": "success", "data": <payload or null> }`, sent only through `sendSuccess(res, statusCode, data, meta?)`. List endpoints add a sibling `meta` key for pagination (since P2-T05, see "Staff management and pagination"); every other response has no `meta` key at all.
 - **Error:** `{ "status": "fail" | "error", "message": "..." }`. `fail` = client-side problem (4xx), `error` = server-side (5xx). The naming follows the JSend convention (community convention, not an Express rule).
-- **Reserved extension:** an optional `details` array on the error shape for field-level validation errors (P1-T06). It is absent for all other errors.
+- **Reserved extension:** an optional `details` array on the error shape for field-level validation errors (P1-T06). Since P4-T05 the checkout `409` also uses it, to list the cart lines that cannot be bought. It is absent for all other errors.
 - **Development only:** a `stack` key is added when `NODE_ENV=development`. Never in production or test.
 - **Operational vs unknown:** `AppError(message, statusCode)` marks an expected error (`isOperational = true`) and its message is client-safe. Any other error is a bug: logged with `console.error` (replaced by a real logger later) and answered with `500` and the generic message `Something went wrong`.
 - **Translation** (in `globalErrorHandler`, in every environment): Mongoose `CastError` -> `400`; Mongoose `ValidationError` -> `400`; duplicate key (`code 11000`) -> `409`; malformed JSON from `express.json()` (`type: entity.parse.failed`) -> `400`. Unknown route -> `404` via `notFoundHandler`.
@@ -244,6 +244,9 @@ src/
     coupons/                 coupon.constants.js, coupon.model.js, coupon.validation.js,
                              coupon.service.js, coupon.controller.js,
                              coupon.admin.routes.js (P4-T04)
+    checkout/                pricing.service.js (priceCart, the only place that
+                             computes an order amount), checkout.validation.js,
+                             checkout.controller.js, checkout.routes.js (P4-T05)
     ...
 scripts/                     seed and other scripts, outside src
 ```
@@ -868,6 +871,30 @@ Agreed with the learner (the mentor's suggestions for the three parts, accepted;
 - P5-T02: the conditional update must accept a coupon **without** `usageLimit`: the plain condition `usedCount < usageLimit` does not cover a missing field.
 - P5-T05: takes the use back through `couponId`, which always exists (no DELETE).
 - P7-T05 (seed): parse with `createCouponSchema`, then `createCoupon`.
+
+### Checkout quote, no coupon (P4-T05)
+Agreed with the learner (the mentor's four suggestions, accepted explicitly). The learner wrote the zone query and the first `priceCart` (address, zone, cart, total); at their request the mentor wrote the validation, controller, routes, the shape of the answer, the two cart checks, the comments and this section. Sources through Context7: MongoDB Manual ("Query an Array": `{ field: value }` matches an array that contains the value; "Partial Indexes", "Query Coverage"), Mongoose docs (`subdocs.md`: `id()`, current docs, not a 9.12.3 snapshot), Zod docs (zod.dev/api: `z.object` strips unknown keys).
+
+**Module**
+- **Own module `modules/checkout/`**: `checkout.*` files plus `pricing.service.js`. It calls cart, users and shipping (and coupons from P4-T06); none of them calls it. Rejected: inside `cart` (it would have to know addresses, delivery and coupons); inside `orders` (a quote is not an order).
+- **`priceCart(user, { addressId })` is the only place that computes an order amount.** The order will call the same function, which is what makes "quote total = stored total" true. It takes the user, not `req`, so any service can call it; the second argument is an object, so the coupon code can join it.
+
+**Endpoint: `POST /api/v1/checkout/quote` (customer only)**
+- Body: `addressId` only. Amounts or a user id in the body are stripped.
+- `200`, not `201`: nothing is stored. Answer: `{ quote: { items, subtotal, discount, shippingFee, total, currency } }`. `items` are the lines of `GET /cart` as they are; `discount` is `0` until P4-T06, there from now so the shape does not change.
+
+**Refusals**
+- Unknown address or somebody else's -> the same `404` (`findAddressOrThrow`, now exported by users).
+- **No active zone for the governorate -> `409`** "We do not deliver to aswan yet". The request is correct; the state of the store refuses it, and the same request works once the admin adds a zone. The message holds the governorate code; the client shows the name. `findShippingZoneOrThrow` lives in shipping and throws by itself, because the quote and the order refuse the same way.
+- **Empty cart (or no cart yet) -> `409`** "Your cart is empty", for the same reason. Rejected for both: `400` (it means the request itself is wrong).
+- **Any line with an `issue` -> `409` with every such line in `details`**: `{ variantId, issue, availableQuantity }`, the same codes as `GET /cart`. All of them at once, so the customer fixes them in one go. Rejected: naming them in the message text (the client cannot mark a line from a sentence); sending the whole lines (the client already has them).
+- So `details` has two shapes: fields on a `400`, cart lines on this `409`. The status tells them apart.
+- `getCart` still only reports and never refuses, or the customer could not open the cart to fix it.
+
+**Impact on other tasks**
+- P4-T06: only `discount` changes in `priceCart`.
+- P5-T01: an order item needs `productId`, which the lines of `getCart` do not hold. The order must refuse an empty cart, a bad line and a missing zone exactly like the quote; calling `priceCart` gives that.
+- P5-T02: `getCart` and `findShippingZoneOrThrow` take no session today. If `priceCart` runs inside the order transaction, they need one.
 
 ## Open (the learner decides during `/plan-task`)
 - Transactions versus compensating steps for order creation.

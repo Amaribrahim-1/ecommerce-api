@@ -65,7 +65,7 @@ These apply to every task, so the task files do not repeat them.
 | [x] | P4-T02 | Cart: add item and view cart | P3-T08 |
 | [x] | P4-T03 | Cart: update, remove, clear, stale items | P4-T02 |
 | [x] | P4-T04 | Coupons (admin CRUD) | P2-T10 |
-| [ ] | P4-T05 | Pricing service and checkout quote (no coupon) | P4-T01, P4-T03 |
+| [x] | P4-T05 | Pricing service and checkout quote (no coupon) | P4-T01, P4-T03 |
 | [ ] | P4-T06 | Coupon application in the quote | P4-T04, P4-T05 |
 
 ## Phase 5: Orders and stock (`phase-5-orders-and-stock.md`)
