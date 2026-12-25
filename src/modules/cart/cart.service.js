@@ -136,6 +136,8 @@ const getLineIssue = (variant, quantity) => {
 // who never added anything gets an empty cart.
 // The catalog may have changed since a line was added. Such a line is shown with
 // its issue, never hidden or corrected here: the customer decides what to do.
+// Checkout (priceCart) reads the cart through this function too, and refuses
+// any line with an issue.
 export const getCart = async (userId) => {
   const cart = await Cart.findOne({ userId }).populate({
     path: 'items.variantId',

@@ -14,8 +14,9 @@ import { ADDRESSES_MAX } from './user.constants.js';
 
 // Ownership: the address is looked up only inside this user's own array, so
 // another user's address id is simply not found. "Not found" and "not yours"
-// give the same 404, which never reveals that the id exists.
-const findAddressOrThrow = (user, addressId) => {
+// give the same 404, which never reveals that the id exists. Also used by
+// checkout, to find the address an order goes to.
+export const findAddressOrThrow = (user, addressId) => {
   const address = user.addresses.id(addressId);
   if (!address) {
     throw new AppError('Address not found', 404);

@@ -11,7 +11,7 @@ export const sendError = (res, err) => {
   if (err.isOperational) {
     statusCode = err.statusCode;
     response = { status: err.status, message: err.message };
-    // Present only for field-level (validation) errors; absent otherwise.
+    // Present only when the error lists what is wrong; see AppError.
     if (err.details) response.details = err.details;
   } else {
     console.error('ERROR', err);

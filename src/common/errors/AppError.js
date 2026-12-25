@@ -1,5 +1,6 @@
 export class AppError extends Error {
-  // `details` is optional: a list of field-level errors, used by validation.
+  // `details` is optional: a list of what exactly is wrong. Validation (400)
+  // lists fields; checkout (409) lists the cart lines that cannot be bought.
   constructor(message, statusCode, details) {
     super(message);
     if (details) this.details = details;
