@@ -58,7 +58,7 @@ export const createCoupon = async (actor, data) => {
 // "now" is read here, on each request: at the top of the file it would be read
 // once, when the server starts, and no coupon would ever expire.
 // expiresAt is the moment the coupon stops, so at that exact moment it is
-// expired, never both. The quote must use the same rule (P4-T06).
+// expired, never both. ensureCouponUsable follows the same rule.
 const buildStatusFilter = (status) => {
   const now = new Date();
 
@@ -97,6 +97,52 @@ export const getCoupon = async (id, { session } = {}) => {
   if (!coupon) throw new AppError('Coupon not found', 404);
 
   return coupon;
+};
+
+// The coupon a customer typed at checkout. Used by the pricing service.
+// The code may come in any case: the uppercase and trim setters of the model
+// run on query filters too, so "save10" finds SAVE10.
+export const findCouponByCodeOrThrow = async (code) => {
+  const coupon = await Coupon.findOne({ code });
+  if (!coupon) throw new AppError('This coupon code does not exist', 404);
+
+  return coupon;
+};
+
+// Can this coupon be used now, on this subtotal? Throws 409 with the first
+// reason it cannot; returns nothing when it can. 409, not 400: the request is
+// correct, and the same one may work later (the offer starts, the cart grows).
+// subtotal: in piasters, before the discount and without shipping.
+export const ensureCouponUsable = (coupon, subtotal) => {
+  const now = new Date();
+
+  if (!coupon.isActive) {
+    throw new AppError('This coupon is not active', 409);
+  }
+
+  // The same date rule as buildStatusFilter: startsAt <= now < expiresAt.
+  if (now < coupon.startsAt) {
+    throw new AppError('This coupon has not started yet', 409);
+  }
+  if (now >= coupon.expiresAt) {
+    throw new AppError('This coupon has expired', 409);
+  }
+
+  // An absent usageLimit means unlimited. This check only gives an early
+  // answer: two customers can both see the last use free. Placing the order
+  // decides who gets it (P5-T02).
+  if (coupon.usageLimit && coupon.usedCount >= coupon.usageLimit) {
+    throw new AppError('This coupon has reached its usage limit', 409);
+  }
+
+  if (subtotal < coupon.minSubtotal) {
+    // In EGP, because a person reads it. Amounts stay in piasters elsewhere.
+    const minSubtotalInEgp = (coupon.minSubtotal / 100).toFixed(2);
+    throw new AppError(
+      `This coupon needs a subtotal of at least ${minSubtotalInEgp} EGP`,
+      409,
+    );
+  }
 };
 
 // Makes two values safe to compare with !==. Two Date objects with the same
