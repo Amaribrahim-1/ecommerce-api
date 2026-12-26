@@ -896,6 +896,38 @@ Agreed with the learner (the mentor's four suggestions, accepted explicitly). Th
 - P5-T01: an order item needs `productId`, which the lines of `getCart` do not hold. The order must refuse an empty cart, a bad line and a missing zone exactly like the quote; calling `priceCart` gives that.
 - P5-T02: `getCart` and `findShippingZoneOrThrow` take no session today. If `priceCart` runs inside the order transaction, they need one.
 
+### Coupon in the quote (P4-T06)
+Agreed with the learner (the mentor's six suggestions for the two parts, accepted explicitly). At the learner's request the mentor wrote the code, the comments and this section. Sources through Context7: Mongoose docs (SchemaString `uppercase()` and `trim()`, SchemaType `set()`: setters run on query filters too), Zod docs (zod.dev/api: string transforms), MongoDB Manual ("Atomicity and Transactions"). These are the current docs, not confirmed to be snapshots of the installed versions.
+
+**Where things live**
+- `coupons` answers questions about a coupon: `findCouponByCodeOrThrow(code)` and `ensureCouponUsable(coupon, subtotal)`. `pricing.service.js` holds the arithmetic: `calculateDiscount(coupon, subtotal)`, private to the file, no data access.
+- `priceCart(user, { addressId, couponCode })`: address, zone, cart, coupon, then the sum. So a wrong address or a bad cart line is reported before a bad coupon.
+
+**The code**
+- `couponCode` is optional. `""` or only spaces means "no coupon" (an empty box in the form), not an error. Any letter case works, because the model uppercases the value in queries too.
+
+**The discount**
+- `percent`: `subtotal * value / 100`, then `maxDiscount` if there is one. `fixed`: `value`. Both: never more than the subtotal, so the lowest possible total is the shipping fee.
+- **Rounding: `Math.round`, to the nearest piaster, a half goes up** (10% of 33333 -> 3333, of 33335 -> 3334). The difference is never more than half a piaster. Rejected: always down (the customer always loses the fraction), always up (the store always does).
+- Multiply first, then divide: `100 * 0.29` is `28.999999999999996` in JavaScript.
+
+**A coupon that cannot be used fails the whole quote**, and the order will do the same. Rejected: a quote without the discount plus a warning (an order could be placed at a price the customer did not expect, if the caller ignores the warning).
+- Unknown code -> `404`, like an unknown address.
+- The coupon exists but cannot be used now -> `409`, checked in this order: stopped, not started, expired, usage limit reached, subtotal below the minimum. The request is correct and may work later. Rejected: `400`.
+- One distinct message per reason, no machine-readable code. If the frontend needs to tell the reasons apart, a code can be added without breaking anything.
+- The minimum subtotal is written in EGP in the message (`600.00 EGP`), because a person reads it. It is the only place that is not in piasters.
+- Dates as in the staff list: `startsAt <= now < expiresAt`. The minimum is compared with the subtotal before the discount, without shipping; equal is enough.
+
+**Answer:** `coupon: { code, type, value }`, or `null` without a coupon, next to `discount`. Never the whole coupon: `usageLimit` and `usedCount` are for the admin.
+
+**Known and accepted**
+- The usage limit check here is only an early answer. Two customers can both see the last use free, and a quote reserves nothing.
+- Different answers for "unknown" and "stopped" tell a logged-in customer that a code exists. The task asks for clear reasons.
+
+**Impact on other tasks**
+- P5-T01: the order also stores `couponId` (`data-model.md`), which the answer of `priceCart` does not hold. The order must get it without showing it in the quote by accident.
+- P5-T02: the last use is settled by one conditional atomic update of `usedCount`, inside the order transaction. `findCouponByCodeOrThrow` takes no session today, like `getCart` and `findShippingZoneOrThrow`.
+
 ## Open (the learner decides during `/plan-task`)
 - Transactions versus compensating steps for order creation.
 - Subfolders inside `catalog` (promised for the end of Phase 3, P3-T04): it now has 26 files. The mentor suggests staying flat, since the file prefix already gives every file one obvious home.

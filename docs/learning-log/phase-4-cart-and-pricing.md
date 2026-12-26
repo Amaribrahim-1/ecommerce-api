@@ -536,3 +536,109 @@ A quote is an answer, not an order. Nothing is stored.
 **Impact on other tasks**
 - P4-T06 changes `discount` in `priceCart`.
 - P5-T01 calls `priceCart` again when the order is placed, because a price may change after the quote.
+
+## 2026-12-26 - P4-T06 Coupon application in the quote
+
+The learner said they did not know how to do this task at all. They agreed to the six decisions, asked for each function in turn, and asked good questions about the result; the mentor wrote the code. So this entry explains everything from zero. Decisions: `docs/02-decisions.md`, "Coupon in the quote (P4-T06)".
+
+**The whole task in three lines**
+1. Mona types `SAVE10` on the payment page.
+2. The server finds the coupon and asks: can it be used now, on this cart?
+3. If yes, it works out the discount and answers with the new total. If no, it says why.
+
+| | No coupon | `SAVE10` (10%) |
+|---|---|---|
+| subtotal | 50000 | 50000 |
+| discount | 0 | 5000 |
+| shipping | 5000 | 5000 |
+| **total** | **55000** | **50000** |
+
+The shipping is never discounted. Nothing is stored and no use is counted: a quote is only a question.
+
+**Three functions, three questions**
+
+| Function | Its question | Its answer |
+|---|---|---|
+| `findCouponByCodeOrThrow(code)` | Does this coupon exist? | the coupon, or `404` |
+| `ensureCouponUsable(coupon, subtotal)` | Can it be used now, on this cart? | nothing if yes, `409` with the reason if no |
+| `calculateDiscount(coupon, subtotal)` | How much do we take off? | a number |
+
+Think of a cinema: is this a real ticket, is it for tonight, which seat is it? Each question makes sense only after the one before it.
+
+### The calculation, step by step
+
+`SAVE10` with a cap of 3000, on a subtotal of 50000:
+1. Is there a coupon? Yes. (No -> 0, finished.)
+2. `percent`: 50000 x 10 / 100 = 5000, rounded to a whole piaster.
+3. The cap: the smaller of 5000 and 3000 = **3000**.
+4. Never more than the products: the smaller of 3000 and 50000 = 3000.
+5. In `priceCart`: 50000 - 3000 + 5000 = 52000.
+
+A `fixed` coupon skips steps 2 and 3: its `value` is already the discount.
+
+**Without step 4:** a fixed coupon of 80000 on 50000 gives 50000 - 80000 + 5000 = **-25000**. The store would owe Mona money.
+
+### The five reasons to refuse
+
+Example: today is the 26th, the subtotal is 50000.
+
+| Question | Refused when | Example |
+|---|---|---|
+| Did the admin stop it? | `isActive` is false | |
+| Has it started? | `now < startsAt` | starts on the 28th |
+| Is it over? | `now >= expiresAt` | ended on the 25th |
+| Any uses left? | `usedCount >= usageLimit` | 100 of 100 |
+| Is the cart big enough? | `subtotal < minSubtotal` | the minimum is 60000 |
+
+- **Always test the edge itself.** 100 uses of 100 is finished, so the sign is `>=`. A subtotal exactly on the minimum is accepted, so the sign is `<`. With a wrong sign everything works, except at that one value.
+
+**Questions the learner asked**
+
+| Question | Answer |
+|---|---|
+| A 100% coupon should give 0. Why does `calculateDiscount` return the price of the products? | It returns **what we take off**, not what she pays. Taking off 50000 of 50000 leaves 0. If it returned 0, there would be no discount at all |
+| What is `Infinity`? | A JavaScript value bigger than every number. "No cap" becomes "a cap that is never reached", so the smaller of 5000 and `Infinity` is 5000. `Math.min(5000, undefined)` would be `NaN` |
+| `coupon` is already `null` without a code. Why `if (!coupon) return 0` too? | The code does not stop at `null`; it goes on and calls `calculateDiscount(null, 50000)`. `null.value` is a `TypeError`, so everybody without a coupon would get a `500`. The line turns "no coupon" into a number |
+| What does `coupon && { ... }` show without a coupon? | `null`. `&&` looks at its left side first; if that is `null`, it gives it back and never reads the right side |
+| Two customers want the last use at the same moment. Who gets it? | See below |
+
+**The last use of a coupon (built in P5-T02)**
+- The problem: 99 uses of 100. Mona's request reads 99, Sara's reads 99, both add 1, and there are 101. The question and the change were two steps, and somebody came in between them. This is a **race condition**.
+- The answer: make them one step. "Add 1 to `usedCount`, only if it is still below `usageLimit`." MongoDB changes one document at a time and makes sure the condition still holds. Mona's update makes it 100. Sara's finds nothing to change, and that is how we know to refuse her.
+- The quote still asks the question, so Mona hears "it is finished" early. But a quote reserves nothing.
+
+**Traps in the code**
+
+| Trap | Why | What we do |
+|---|---|---|
+| `100 * 0.29` is `28.999999999999996` | Computers store most fractions approximately | Multiply whole numbers first, divide by 100 last, then round |
+| An absent `maxDiscount` | `Math.min` with `undefined` is `NaN`, and the total becomes `NaN` | `?? Infinity` |
+| `save10` against `SAVE10` | MongoDB compares text exactly | `uppercase` in the model; Mongoose applies it to the query too |
+| "Minimum 60000" in a message | Mona would read 60 thousand pounds | Divide by 100, in the message only |
+
+**How it is built, file by file**
+1. `checkout/checkout.validation.js`: `couponCode`, optional; an empty box means no coupon.
+2. `coupons/coupon.service.js`: `findCouponByCodeOrThrow`, `ensureCouponUsable`.
+3. `checkout/pricing.service.js`: `calculateDiscount`, and `priceCart` calls all three.
+4. The controller and the route did not change: `priceCart` already received the whole body. This is what "the controller only passes data" gives you.
+
+**Review (`/review-task`, 2026-12-26): "Ready"**
+- No bug found. The mentor reviewed code the mentor wrote, so the learner's own Postman checks matter more than usual here.
+- Polish: one comment in `buildStatusFilter` still spoke of the quote as future work.
+
+**Verification**
+- Mentor: ESLint and Prettier clean. The endpoint called over HTTP through the real app, with the database reads replaced by fake data: 27 checks, all passing. **The mentor ran nothing against the real database.**
+- Learner, not confirmed yet, in Postman (cart 50000, shipping 5000):
+  - `SAVE10` and `save10` -> discount 5000, total 50000. No code -> total 55000, `coupon: null`.
+  - Cap 3000 -> total 52000. Fixed 80000 -> total 5000. Subtotal 33333 -> discount 3333.
+  - Unknown code -> `404`.
+  - Stopped, not started, expired (create it to end in two minutes, then wait), limit reached (set `usedCount` by hand in Atlas), minimum not reached -> `409`, five different messages.
+
+**Concepts learned**
+- Finding vs checking vs calculating; guarding a total; rounding money; edges of a comparison; `??`, `&&` and `Infinity`; race condition and atomic conditional update (the idea; the code comes in P5-T02).
+
+**To study next:** the MongoDB Manual page "Atomicity and Transactions". Then empty `calculateDiscount` and write it again from the five steps above. After that do the same with `ensureCouponUsable`, one `if` at a time.
+
+**Impact on other tasks**
+- P5-T01 calls `priceCart` with the same code, and also needs the id of the coupon.
+- P5-T02 counts the use, with the conditional update described above.
