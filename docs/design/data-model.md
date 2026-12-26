@@ -155,7 +155,7 @@ An order is a closed financial event: it must explain itself years later, even i
 
 | Field | Type | Rules |
 |---|---|---|
-| orderNumber | String | required, **unique**, human readable (for example `ORD-20261124-K7M2QX`); generation method decided in P5-T01 |
+| orderNumber | String | required, **unique**, human readable, `ORD-20261227-9F3A61C2`: the day in Cairo plus 4 random bytes in hex (P5-T01) |
 | userId | ObjectId (ref User) | required |
 | items | [OrderItem] | embedded, non-empty, maximum count |
 | shippingAddress | object | embedded **snapshot**: recipientName, phone, governorate, city, street, building, apartment, notes |
@@ -174,11 +174,11 @@ An order is a closed financial event: it must explain itself years later, even i
 ### OrderItem (embedded in Order)
 `productId` and `variantId` (references: trace and restock), `sku`, `title`, `size`, `color`, `unitPrice`, `quantity`, `lineTotal` (snapshots).
 
-Indexes: `orderNumber` unique; `{ userId, createdAt: -1 }` (customer history); `{ status, createdAt: -1 }` (staff queue).
+Indexes: `orderNumber` unique; `{ userId, createdAt: -1 }` (customer history, added with P5-T04); `{ status, createdAt: -1 }` (staff queue, added with P6-T01).
 
 Why items, statusHistory and shipment are embedded: bounded, always read with the order, snapshots, and a status change plus its history entry is one write on one document (atomic). That allows a conditional update such as "set `accepted` only if the status is still `pending`", so two staff members cannot both win.
 
-Mongoose: mark snapshot fields `immutable: true` (documented: an immutable path cannot change after creation, and `updateOne` / `updateMany` strip updates to it by default).
+Mongoose: mark snapshot fields `immutable: true` (documented: an immutable path cannot change after creation, and `updateOne` / `updateMany` strip updates to it by default). On an array or a sub-object it only refuses replacing the whole value, so the fields inside are immutable too (P5-T01).
 
 ## ReturnRequest (collection `returnrequests`, stretch phase)
 | Field | Type | Rules |

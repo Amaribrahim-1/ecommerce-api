@@ -1,0 +1,98 @@
+# Learning log: Phase 5 (Orders and stock)
+
+One entry per task that reached "Ready" in `/review-task`: date, task ID, the most important feedback, concepts learned. Phase 4 is in `phase-4-cart-and-pricing.md`.
+
+<!-- entries are appended below -->
+
+## 2026-12-27 - P5-T01 Order model and place order (snapshots, no stock yet)
+
+The learner asked to keep the services for themselves. They added `productId` and `couponId`, cleared the cart, and wrote the first steps of `placeOrder` and the `expectedTotal` condition; at their request the mentor wrote the rest. Decisions: `docs/02-decisions.md`, "Order model and place order (P5-T01)".
+
+**The whole task in one story**
+- Mona pays 250 for a shoe. A week later the price is 300, the coupon is stopped, and she deleted the address. Her old order must still say 250, the discount, and the old address.
+- An order is a **printed receipt**. The price on the shelf changes; the paper in your hand does not. So the order keeps **copies** (snapshots), not links.
+
+| | Cart | Order |
+|---|---|---|
+| What it is | an intention to buy | a sale that happened |
+| Stores the price? | no, reads it every time | yes, a copy |
+| After a price change | shows the new price | shows the old one |
+
+**What `placeOrder` does, step by step**
+1. Finds the address inside the user (to copy it).
+2. `priceCart`: the whole calculation, and every refusal.
+3. Is the total the one she saw? If not, stop here.
+4. Makes a number.
+5. Saves the order.
+6. Clears the cart.
+
+**`expectedTotal` is an alarm bell**
+
+| Time | What happens |
+|---|---|
+| 5:00 | Mona sees 500 |
+| 5:03 | The admin raises the price; the real total is 590 |
+| 5:05 | She presses "confirm", with 500 still on the screen |
+
+- Without it, the courier asks for 590 at the door. With it, the server refuses and sends 590, and she decides.
+- It is compared, never used as the price. Sending 100 to pay less only gets a refusal.
+
+**Questions the learner asked (two of them changed the design)**
+
+| Question | Answer |
+|---|---|
+| How can `expectedTotal` be optional, if we must never charge a new price silently? | It should not be. The task said optional; it is required now |
+| Isn't this order number function overdone? There must be a shorter way | Yes. About 40 lines became three steps, with `randomBytes`, already used for the reset token |
+| Can a library make it unique? | No. Random only makes a repeat rare. The unique index is what makes it impossible |
+| Why not tell the customer what changed? I will not compare every price myself | Right for the screen. The server does not know what she saw; the page does. It gets a new quote and compares |
+| Three orders of the same cart are in the database. Because the cart is not cleared yet? | Yes: three requests, one full cart |
+| Why did `usedCount` not go up? | Nobody wrote it yet. It belongs to P5-T02, together with the stock: all of it happens, or none |
+
+**Mistakes made, and what each one teaches**
+
+| Mistake | What would happen | Remember |
+|---|---|---|
+| `product._id` for a product that may be deleted | `TypeError`, and one deleted product breaks the **whole cart** with a `500` | Look at the line next to yours: `title` already used `?.` and `?? null` |
+| `createOrderNumber` called without an import | `500` on every order | ESLint says it at once (`no-undef`); run it before Postman |
+| `new AppError('', 409)` (the second time, after P4-T05) | The customer is refused and not told why | Write the message first, then the condition |
+
+- Done well: the order of the steps in `placeOrder`, clearing the cart after the save, and the condition in the right place on the first try.
+
+**New syntax: spread**
+- `{ orderNumber: 'ORD-1', ...quote }` opens `quote` and puts its fields here. It fits because the names in the quote and in the model are the same.
+- Extra keys (`issue`, `label`) are not in the schema, so Mongoose drops them (`strict`, on by default).
+
+**Two traps in the model**
+- `immutable` on an array only stops replacing the array. The fields inside need it too.
+- A plain object inside a schema always exists for Mongoose. With a required `code` inside, every order **without** a coupon would be refused. A sub-schema may be absent.
+
+**How it is built, file by file**
+1. `orders/order.constants.js`: statuses, payment statuses, `cod`.
+2. `orders/order.model.js`: the receipt (immutable) and the journey (changes later).
+3. `orders/order.validation.js`: the four things the customer chooses.
+4. `orders/orderNumber.service.js`, `orders/order.service.js`.
+5. `orders/order.controller.js`, `order.routes.js`, one line in `routes.js`.
+6. `productId` in `cart.service.js`, `couponId` in `pricing.service.js`.
+
+**Review (`/review-task`, 2026-12-27): "Ready"**
+- No bug found. The mentor reviewed code that is mostly the mentor's, so the learner's own Postman checks matter more than usual.
+- Polish: a comment on `placeOrder`; three comments that still spoke of the order as future work.
+
+**Verification**
+- Mentor: ESLint and Prettier clean. The endpoint called over HTTP through the real app, with the database replaced by fake data: 24 checks, all passing. **The mentor ran nothing against the real database.**
+- Learner, in Postman: an order is saved, and a second one gives `409` because the cart is empty.
+- Learner, not confirmed yet:
+  - Without `expectedTotal` -> `400`. With 100 -> `409` and the real total in `details`.
+  - Change a price, send the old total -> `409`, and the cart is still full. Send the new one -> `201`.
+  - Change a price after an order -> the order in Atlas keeps the old one.
+  - `card` -> `400`. Another user's address -> `404`. No token -> `401`. Staff -> `403`.
+  - Atlas: `orders` has a unique index on `orderNumber`.
+
+**Concepts learned**
+- Snapshot vs reference; `immutable`; sub-schema vs nested object; unique by an index, not by luck; comparing a client's value without trusting it; the order of two writes when one may fail; spread.
+
+**To study next:** MongoDB transactions (the Mongoose page "Transactions"), for P5-T02. Then empty `placeOrder` and write it again from the six steps above.
+
+**Impact on other tasks**
+- P5-T02 puts all of this in one transaction and adds the stock and the coupon use.
+- Delete the test orders from Atlas before P5-T02: they took no stock, so cancelling one later would add units that never left.

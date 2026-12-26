@@ -46,7 +46,7 @@
 
 ### Quote and order
 - No stored quote. Order creation recomputes everything from scratch using the same pricing service as the quote endpoint.
-- The client may send an `expectedTotal`. The server rejects the order if the recomputed total differs.
+- The client may send an `expectedTotal`. The server rejects the order if the recomputed total differs. Refined in P5-T01: it is required.
 
 ### Concurrency check
 - A script in `scripts/` fires concurrent requests (for example with `Promise.all`) to verify the "last unit" race. This is a manual verification aid, not an automated test suite.
@@ -149,7 +149,7 @@ Full model: `docs/design/erd.md` (diagram) and `docs/design/data-model.md` (fiel
 - **Purchasable rule:** a line can be added, quoted or ordered only if the variant, its product and the product's category are all active. Deactivating a product or category never rewrites its variants; the check reads all three. Affects P3-T06/T08, P4-T02/T03, P5-T01.
 - **Money invariants added:** variant price `> 0`; order `discount <= subtotal` (so the total never goes negative, EC-08).
 - **Clearing optional indexed fields:** use `$unset`, not `null` (a sparse index still indexes `null`, MongoDB Manual, Sparse Indexes). Applies to the reset-token fields (P2-T07/T08).
-- **To verify when the task comes up (not yet confirmed):** unique multikey + partial index for shipping zones (P4-T01: works on Atlas, see "Shipping zones (P4-T01)"); duplicate-key behavior inside a transaction for the random `orderNumber` (P5-T01); `initialStockSet` flag versus other options for `initial_stock` (P3-T05: flag chosen, see "Inventory adjustments (P3-T05)"); hash choice for the reset token (P2-T07).
+- **To verify when the task comes up (not yet confirmed):** unique multikey + partial index for shipping zones (P4-T01: works on Atlas, see "Shipping zones (P4-T01)"); duplicate-key behavior inside a transaction for the random `orderNumber` (P5-T02, when the order moves into a transaction); `initialStockSet` flag versus other options for `initial_stock` (P3-T05: flag chosen, see "Inventory adjustments (P3-T05)"); hash choice for the reset token (P2-T07).
 
 ### Order and payment state machines (P1-T09)
 Full diagrams and transition tables: `docs/design/order-state-machine.md`.
@@ -247,6 +247,10 @@ src/
     checkout/                pricing.service.js (priceCart, the only place that
                              computes an order amount), checkout.validation.js,
                              checkout.controller.js, checkout.routes.js (P4-T05)
+    orders/                  order.constants.js, order.model.js,
+                             orderNumber.service.js, order.validation.js,
+                             order.service.js (placeOrder), order.controller.js,
+                             order.routes.js (P5-T01)
     ...
 scripts/                     seed and other scripts, outside src
 ```
@@ -927,6 +931,45 @@ Agreed with the learner (the mentor's six suggestions for the two parts, accepte
 **Impact on other tasks**
 - P5-T01: the order also stores `couponId` (`data-model.md`), which the answer of `priceCart` does not hold. The order must get it without showing it in the quote by accident.
 - P5-T02: the last use is settled by one conditional atomic update of `usedCount`, inside the order transaction. `findCouponByCodeOrThrow` takes no session today, like `getCart` and `findShippingZoneOrThrow`.
+
+### Order model and place order (P5-T01)
+Agreed with the learner (accepted explicitly: the order number, the address schema, `expectedTotal` and its answer). The learner added `productId` and `couponId`, cleared the cart, and wrote the start of `placeOrder`; at their request the mentor wrote the model, validation, controller, routes, `createOrderNumber`, the save, the `expectedTotal` answer, the comments and this section. Sources through Context7: Mongoose docs (`subdocs.md` "Subdocuments versus Nested Paths"; `schematypes.md` `immutable`; `documents.md` "Required Properties": an empty array passes `required`; `guide.md` "option: strict"; the pages shown were for 9.13.6, installed 9.12.3), Zod docs (`z.int()`, `error` function), Node.js docs, MongoDB Manual ("In-progress Transactions and Write Conflicts").
+
+**Endpoint: `POST /api/v1/orders` (customer only, `modules/orders/`)**
+- Body: `addressId`, `paymentMethod` (`cod` only), `expectedTotal`, optional `couponCode`. Everything else (`total`, `status`, `userId`, `items`, ...) is stripped. Answer: `201 { order }`.
+- **`placeOrder` calls `priceCart`**, like the quote, so "quote total = stored total" holds and every refusal is the same (empty cart, bad line, no delivery, bad coupon). The order checks nothing a second time.
+- **Save first, then clear the cart.** If the save fails, the customer still has the cart. The other order could leave no cart and no order.
+
+**`expectedTotal`: required** (refines "Quote and order", where the client *may* send it; the task file says optional)
+- It is the total the customer saw. Different from ours -> `409` "The total of your order has changed", nothing saved, cart kept. It is only compared, never stored, so a false value can only refuse the order.
+- Why required: with an optional field, a client that forgets it places orders at a price the customer never saw, and nobody notices. Cost: every caller needs the total first.
+- **The new total is in `details`: `[{ "total": 59000 }]`**, a third shape of `details` (fields on a `400`, cart lines or the total on a `409`). Rejected: in the message text only (the client would have to read a number out of a sentence).
+- **The `409` does not say which price changed.** The server never knew what the customer saw. The client has the old quote on the screen: it asks for a new one and compares the lines by `variantId`. Rejected: sending the price of every line in the body (the server would return what the client just sent); a stored quote (already rejected).
+
+**Order number: `ORD-20261227-9F3A61C2`**
+- The day in Cairo (a person reads it; in UTC an order at 1 am would show yesterday) plus 4 random bytes in hex. Hex has no `O` or `I`, so nothing looks like `0` or `1`.
+- Rejected: a counter document (every order would update the same document, so orders placed together would conflict inside the P5-T02 transaction, and a customer could read how many orders we have); counting the orders and adding 1 (two requests get the same number); a library (Node has what is needed).
+- **The unique index is the guarantee**, not the randomness. A repeat (about once in 20 years at 1000 orders a day) gives the global `409`, and the customer sends the request again with the cart still full. Rejected: a retry loop.
+- Known: the date relies on `en-CA` being written as `2026-12-27` (checked on Node 24.15).
+
+**Model**
+- **Copied fields are `immutable`, on the parent and on the fields inside.** On an array or a sub-object alone it only refuses replacing the whole value; `items[0].unitPrice` could still change (checked on 9.12.3). `push` on `items` is not stopped by it: no code does that.
+- **Its own address schema**, not the `addressSchema` of users: no `label`, no `isDefault`, and a later change of the address rules does not reach old orders. No length limits: the address was checked when it was saved.
+- **`coupon`, `shipment` and `cancellation` are sub-schemas**, not plain nested objects: Mongoose treats a nested object as always present, so its `required` fields would refuse every order without a coupon.
+- `coupon` is `null` without one, as in the quote. `shipment` and `cancellation` are absent until they happen. `paidAt` and `paymentConfirmedBy` come with P6-T03.
+- Only the `orderNumber` index exists now; the lists add theirs (P5-T04, P6-T01).
+
+**The ids the order needs**
+- `getCart` lines now hold `productId` (`null` for a deleted product), and the `coupon` of `priceCart` holds `couponId`. Both were already loaded there. They also show in the cart and the quote; an id is not a secret. Rejected: asking the database again from the order.
+
+**Known until P5-T02**
+- The stock and the coupon's `usedCount` do not change, and two requests at the same moment can make two orders from one cart.
+
+**Impact on other tasks**
+- **P5-T02:** everything goes in one transaction, the reading of the cart included; `clearCart`, `getCart`, `findShippingZoneOrThrow` and `findCouponByCodeOrThrow` take no session today, and `Order.create` needs its array form for options. A repeated `orderNumber` inside a transaction aborts it (still to verify).
+- **P5-T02 / P5-T05:** delete the test orders made before P5-T02. They took no stock and counted no coupon use, so cancelling one would add units that never left.
+- **P5-T03:** the script must send `expectedTotal`.
+- **P5-T05:** uses `items.variantId` and `coupon.couponId`.
 
 ## Open (the learner decides during `/plan-task`)
 - Transactions versus compensating steps for order creation.
