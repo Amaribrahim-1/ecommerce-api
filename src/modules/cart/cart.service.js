@@ -169,6 +169,7 @@ export const getCart = async (userId) => {
     // every line must have the same fields.
     return {
       variantId: variant._id,
+      productId: product?._id ?? null,
       title: product?.title ?? null,
       sku: variant.sku ?? null,
       size: variant.size ?? null,

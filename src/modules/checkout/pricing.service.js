@@ -31,8 +31,8 @@ const calculateDiscount = (coupon, subtotal) => {
 
 // What the customer would pay now: the cart at current prices, plus delivery to
 // the chosen address. The only place where an order amount is computed: the
-// quote calls it, and placing an order will call it too (P5-T01), so the two
-// can never disagree. It takes the user, not req, so any service can call it.
+// quote and placeOrder both call it, so the two can never disagree. It takes
+// the user, not req, so any service can call it.
 // user: req.currentUser, loaded with its addresses.
 // couponCode is optional. A bad code fails the whole call: with only a warning,
 // an order could be placed at a price the customer did not expect.
@@ -74,7 +74,10 @@ export const priceCart = async (user, { addressId, couponCode }) => {
     items: cart.items,
     subtotal: cart.subtotal,
     // Only what the customer may see: usageLimit and usedCount stay inside.
+    // couponId is for the order, which needs it to give the use back when it is
+    // cancelled (P5-T05).
     coupon: coupon && {
+      couponId: coupon._id,
       code: coupon.code,
       type: coupon.type,
       value: coupon.value,
