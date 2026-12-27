@@ -72,8 +72,8 @@ const auditLogSchema = new mongoose.Schema(
       immutable: true,
     },
     // Small extra context whose shape depends on the action, for example
-    // { change: -2 } for a stock adjustment (later { change, orderId } for a
-    // stock change made by an order).
+    // { change: -2 } for a stock adjustment, or { change, orderId } for a stock
+    // change made by an order.
     meta: { type: mongoose.Schema.Types.Mixed, immutable: true },
   },
   {

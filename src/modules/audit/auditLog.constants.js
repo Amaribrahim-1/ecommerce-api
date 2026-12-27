@@ -33,17 +33,25 @@ export const AUDIT_ENTITY_TYPES = Object.freeze({
 });
 
 // Why a stock change happened. The audit log is the stock ledger (P1-T08), so
-// every stock entry carries one of these. They live here, not in catalog,
-// because the AuditLog schema needs them for its enum and audit imports no
-// business module. These five are the manual reasons a staff member may send.
-// P5 adds order_placed and order_cancelled, written by the order code only:
-// from then on the request body must accept the manual ones only.
-export const STOCK_REASONS = Object.freeze({
+// every stock entry carries one of the STOCK_REASONS. They live here, not in
+// catalog, because the AuditLog schema needs them for its enum and audit imports
+// no business module.
+
+// The reasons a staff member may send in a stock adjustment.
+export const MANUAL_STOCK_REASONS = Object.freeze({
   INITIAL_STOCK: 'initial_stock',
   RESTOCK: 'restock',
   DAMAGED: 'damaged',
   LOST: 'lost',
   CORRECTION: 'correction',
+});
+
+// Every reason, with the ones only the order code writes. A request body must
+// never accept those: staff could write a sale that has no order. P5-T05 adds
+// order_cancelled.
+export const STOCK_REASONS = Object.freeze({
+  ...MANUAL_STOCK_REASONS,
+  ORDER_PLACED: 'order_placed',
 });
 
 // Longest free-text note a staff member can attach to an entry. Shared by the

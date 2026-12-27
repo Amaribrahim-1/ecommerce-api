@@ -8,6 +8,33 @@ import {
 } from '../audit/auditLog.constants.js';
 import { Variant } from './variant.model.js';
 
+// Writes the ledger entry of one stock change, for adjustStock and
+// takeOrderedStock. variant is the document after an atomic $inc, so nothing
+// else changed the stock in between: before = after - change, exactly, without
+// reading the variant first.
+// orderId: only when an order made the change.
+const recordStockChange = async (
+  actor,
+  variant,
+  { change, reason, note, orderId },
+  { session },
+) => {
+  await recordAudit(
+    {
+      actor,
+      action: AUDIT_ACTIONS.VARIANT_STOCK_ADJUSTED,
+      entityType: AUDIT_ENTITY_TYPES.VARIANT,
+      entityId: variant._id,
+      before: { stock: variant.stock - change },
+      after: { stock: variant.stock },
+      reason,
+      note,
+      meta: orderId ? { change, orderId } : { change },
+    },
+    { session },
+  );
+};
+
 // The filter and update of one adjustment. Every rule that depends on the
 // variant's current state is a condition in the filter, so MongoDB checks it
 // at the moment of the write, never JavaScript before it:
@@ -105,24 +132,52 @@ export const adjustStock = async (actor, variantId, data) => {
       throw await explainRefusedAdjustment(variantId, reason, session);
     }
 
-    // The update was one atomic step, so nothing else changed the stock
-    // between "before" and "after": before = after - change, exactly, without
-    // reading the variant first.
-    await recordAudit(
-      {
-        actor,
-        action: AUDIT_ACTIONS.VARIANT_STOCK_ADJUSTED,
-        entityType: AUDIT_ENTITY_TYPES.VARIANT,
-        entityId: variant._id,
-        before: { stock: variant.stock - change },
-        after: { stock: variant.stock },
-        reason,
-        note,
-        meta: { change },
-      },
+    await recordStockChange(
+      actor,
+      variant,
+      { change, reason, note },
       { session },
     );
 
     return variant;
   });
+};
+
+// Takes the units of one order line out of the stock, and writes its ledger
+// entry. "Is there enough?" is a condition in the filter, checked by MongoDB in
+// the same step as the $inc, so the last unit is never sold twice (same guard as
+// adjustStock).
+// Always answers { isTaken, availableQuantity }: how many are left when there are
+// not enough, otherwise null. It only answers; placeOrder decides what to tell
+// the customer. It must throw when isTaken is false: that throw is what undoes
+// the lines already taken.
+// Whether the variant is on sale is not checked here: priceCart has just done it
+// in the same transaction.
+// actor: the customer who placed the order.
+// session is required: the stock and the order are saved together or not at all.
+export const takeOrderedStock = async (
+  actor,
+  { variantId, quantity, orderId },
+  { session },
+) => {
+  const variant = await Variant.findOneAndUpdate(
+    { _id: variantId, stock: { $gte: quantity } },
+    { $inc: { stock: -quantity } },
+    { returnDocument: 'after', session },
+  );
+  if (!variant) {
+    // The write already failed, so this read decides nothing: it only gives the
+    // customer a number. A deleted variant has none left.
+    const current = await Variant.findById(variantId, 'stock', { session });
+    return { isTaken: false, availableQuantity: current?.stock ?? 0 };
+  }
+
+  await recordStockChange(
+    actor,
+    variant,
+    { change: -quantity, reason: STOCK_REASONS.ORDER_PLACED, orderId },
+    { session },
+  );
+
+  return { isTaken: true, availableQuantity: null };
 };
