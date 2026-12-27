@@ -64,7 +64,7 @@ const buildStatusFilter = (status) => {
 
   // Working right now: not stopped by the admin, started, and not over. A
   // coupon that reached its usage limit still counts as active: a cancelled
-  // order can free a use, and the real check is at checkout (P5-T02).
+  // order can free a use, and the real check is at checkout.
   if (status === COUPON_STATUS_FILTERS.ACTIVE) {
     return { isActive: true, startsAt: { $lte: now }, expiresAt: { $gt: now } };
   }
@@ -102,8 +102,10 @@ export const getCoupon = async (id, { session } = {}) => {
 // The coupon a customer typed at checkout. Used by the pricing service.
 // The code may come in any case: the uppercase and trim setters of the model
 // run on query filters too, so "save10" finds SAVE10.
-export const findCouponByCodeOrThrow = async (code) => {
-  const coupon = await Coupon.findOne({ code });
+// session: given by placeOrder (through priceCart), so the read is part of its
+// transaction.
+export const findCouponByCodeOrThrow = async (code, { session } = {}) => {
+  const coupon = await Coupon.findOne({ code }, null, { session });
   if (!coupon) throw new AppError('This coupon code does not exist', 404);
 
   return coupon;
@@ -129,8 +131,8 @@ export const ensureCouponUsable = (coupon, subtotal) => {
   }
 
   // An absent usageLimit means unlimited. This check only gives an early
-  // answer: two customers can both see the last use free. Placing the order
-  // decides who gets it (P5-T02).
+  // answer: two customers can both see the last use free. countCouponUse
+  // decides who gets it.
   if (coupon.usageLimit && coupon.usedCount >= coupon.usageLimit) {
     throw new AppError('This coupon has reached its usage limit', 409);
   }
@@ -142,6 +144,35 @@ export const ensureCouponUsable = (coupon, subtotal) => {
       `This coupon needs a subtotal of at least ${minSubtotalInEgp} EGP`,
       409,
     );
+  }
+};
+
+// Counts one use of the coupon for an order, or throws 409 when none is left. The
+// limit is a condition in the filter, so MongoDB checks it at the moment of the
+// write: of two orders taking the last use, only one can match.
+// Only the limit: ensureCouponUsable has just checked the rest in the same
+// transaction, and an admin who changes the coupon after that read causes a
+// write conflict, which runs the whole order again.
+// session is required: the use and its order are saved together or not at all.
+export const countCouponUse = async (couponId, { session }) => {
+  const coupon = await Coupon.findOneAndUpdate(
+    {
+      _id: couponId,
+      $or: [
+        // No limit. null matches a missing field too (MongoDB Manual, "Query
+        // for Null or Missing Fields").
+        { usageLimit: null },
+        // $expr: compares two fields of the same document.
+        { $expr: { $lt: ['$usedCount', '$usageLimit'] } },
+      ],
+    },
+    { $inc: { usedCount: 1 } },
+    { session },
+  );
+  // No match does not throw by itself; without this throw the order would be
+  // saved with a discount nobody counted.
+  if (!coupon) {
+    throw new AppError('This coupon has reached its usage limit', 409);
   }
 };
 

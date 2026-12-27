@@ -71,8 +71,8 @@ const couponSchema = new mongoose.Schema(
       min: [1, 'Usage limit must be at least 1'],
       validate: wholeNumber('Usage limit'),
     },
-    // Never sent by a client. Orders change it: +1 when one is placed (P5-T02),
-    // -1 when it is cancelled (P5-T05).
+    // Never sent by a client. Orders change it: +1 when one is placed
+    // (countCouponUse), -1 when it is cancelled (P5-T05).
     usedCount: {
       type: Number,
       default: 0,
