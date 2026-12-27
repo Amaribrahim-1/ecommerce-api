@@ -96,3 +96,79 @@ The learner asked to keep the services for themselves. They added `productId` an
 **Impact on other tasks**
 - P5-T02 puts all of this in one transaction and adds the stock and the coupon use.
 - Delete the test orders from Atlas before P5-T02: they took no stock, so cancelling one later would add units that never left.
+
+## 2026-12-27 - P5-T02 Transactional order creation with atomic stock and coupon usage
+
+The learner asked the mentor to write the whole task, then asked about the code piece by piece. Decisions: `docs/02-decisions.md`, "Transactional order creation (P5-T02)".
+
+**The whole task in one story**
+- One shoe is left. Mona and Sara press "confirm" at the same moment. Before this task both got an order.
+- Mona wants a shoe and a bag. The shoe is taken, then the bag turns out to be sold out. The shoe must go back.
+- A bank transfer works the same way: money leaves one account **and** enters the other, or neither. That is a **transaction**.
+
+**What `placeOrder` does now**
+1. Finds the address (in memory).
+2. Opens the transaction. Everything below is inside it.
+3. `priceCart`, then compares with `expectedTotal`.
+4. Saves the order.
+5. For every line: takes the stock, writes one entry in the audit log.
+6. Counts the coupon use, if there is one.
+7. Clears the cart.
+8. No error -> all of it is saved. Any error -> none of it.
+
+**Three ideas**
+
+| Idea | In one sentence |
+|---|---|
+| `session` | The transaction's number. A query without it runs outside, even if it is written inside, and nothing warns you |
+| The condition in the filter | "Take 1 **if** at least 1 is left" is one step for MongoDB, so two people cannot both get the last one |
+| Reading the cart inside | On a double click, the second request conflicts on the cart, runs again, and finds it empty |
+
+**Questions the learner asked**
+
+| Question | Answer |
+|---|---|
+| What does the `$or` in the coupon mean? | Usable if there is no limit (`usageLimit: null` also matches a missing field), **or** `usedCount` is below it. `$expr` compares two fields of one document |
+| Why do the other functions take `session`? Is it not enough in `placeOrder`? | The queries are inside those functions. MongoDB knows a query belongs to the transaction only from the session sent with that query |
+| Why `{ session }` with braces? Is it an object already? | It is an object, and the braces are a box around it. Sending makes the box, the parameter opens it, and the query's box is the Mongoose options |
+| Why `null` in `findOne({ userId }, null, { session })`? | Arguments are known by place: filter, projection, options. `null` keeps the second place empty |
+| Why `(session)` without braces in `transaction(async (session) => ...)`? | Mongoose calls that function, as `fn(session)`. Receive in the same shape as it is sent |
+
+**Traps**
+- A filter that matches nothing is not an error. Without our `throw`, the order would be saved without its stock.
+- No `Promise.all` and no `catch` inside a transaction.
+- The callback can run more than once, so no email inside.
+- `{ session } = {}`: without `= {}`, `getCart(userId)` would crash with a `TypeError`.
+
+**How it is built, file by file**
+1. `audit/auditLog.constants.js`: `order_placed`; `MANUAL_STOCK_REASONS` for what staff may send.
+2. `catalog/stockAdjustment.service.js`: `takeOrderedStock`, and `recordStockChange`, shared with the manual adjustment.
+3. `coupons/coupon.service.js`: `countCouponUse`.
+4. `cart.service.js`, `shippingZone.service.js`, `coupon.service.js`, `pricing.service.js`: an optional `session`.
+5. `orders/order.service.js`: all of it together.
+
+**Review (`/review-task`, 2026-12-27): "Ready"**
+- The mentor reviewed the mentor's own code, so the learner's Postman checks matter more than usual.
+- Fixed: when the stock filter itself refused, the answer said `availableQuantity: null`, and the web page shows that as "Out of stock" even when one is left. It is the real number now. Lesson: a value the client reads is a contract; check who reads it before sending "unknown".
+- Polish: `countCouponUse` returned a coupon nobody used.
+
+**Verification**
+- Mentor: ESLint and Prettier clean. 23 checks over HTTP through the real app, all passing, with the database replaced by fake data. The rollback and the conflict were simulated. **The mentor ran nothing against the real database.**
+- Learner, not confirmed yet (table in `docs/current-task.md`):
+  - Delete the old test orders from Atlas.
+  - Order 1 of variant A -> only A goes down by 1, with an `order_placed` entry in the audit log.
+  - A has enough, B does not -> `409`, A **unchanged**, cart still full.
+  - Stock 1, quantity 2 -> `409`, stock still 1.
+  - With a coupon -> `usedCount` + 1. A used-up coupon -> `409`.
+  - Stock adjustment with `order_placed` -> `400`.
+  - No token -> `401`. Staff -> `403`. Another user's address -> `404`.
+
+**Concepts learned**
+- Transaction, commit, abort; session; atomic conditional update; write conflict and automatic retry; `$or`, `$expr`; destructuring with a default; positional arguments vs an options object.
+
+**To study next:** "atomicity vs isolation" (MongoDB Manual, "Transactions"). Then answer without looking: if the `throw` after `takeOrderedStock` is removed, what is saved when B is sold out?
+
+**Impact on other tasks**
+- P5-T03 proves the race on the real database.
+- P5-T04: after a lost connection the order may exist although the customer saw no answer; the orders list is where they find out.
+- P5-T05 gives the stock and the coupon use back; it adds `order_cancelled` and can reuse `recordStockChange`.

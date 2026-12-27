@@ -45,7 +45,7 @@ Append-only record of who changed what and when.
 | entityType | String enum | the model name: `User` (P2-T10), `Product` (P3-T02), `Variant` (P3-T04), `ShippingZone` (P4-T01), `Coupon` (P4-T04); later `Order` |
 | entityId | ObjectId | required |
 | before, after | Mixed | old and new values (only the changed fields) |
-| reason | String enum | `STOCK_REASONS` (P3-T05): `initial_stock`, `restock`, `damaged`, `lost`, `correction`; P5 adds `order_placed`, `order_cancelled` (written by order code only). Required when `action` is `variant.stock_adjusted`, absent otherwise |
+| reason | String enum | `STOCK_REASONS` (P3-T05): `initial_stock`, `restock`, `damaged`, `lost`, `correction` (staff may send these: `MANUAL_STOCK_REASONS`), `order_placed` (P5-T02) and, with P5-T05, `order_cancelled` (written by order code only). Required when `action` is `variant.stock_adjusted`, absent otherwise |
 | note | String | optional free text from staff, at most 500 (`AUDIT_NOTE_MAX`), added in P3-T05 |
 | meta | Mixed | small extra context, for example `{ change: -2 }`; later `{ change, orderId }` for stock changes caused by an order (added in P3-T05) |
 | createdAt | Date | automatic; no `updatedAt` (an entry is never updated) |
@@ -137,7 +137,7 @@ A governorate in no active zone means no delivery there. Orders and quotes match
 
 A coupon works while `isActive` and `startsAt <= now < expiresAt`; "expired" is calculated, never stored. After the first use, `value`, `maxDiscount`, `minSubtotal` and `startsAt` are locked. Coupons are never deleted, only stopped (`isActive: false`).
 
-Usage counting: the quote only **reads** `usedCount < usageLimit` (a friendly check). The guarantee is one conditional atomic update when the order is created (filter: active, inside the dates, `usedCount < usageLimit` or no `usageLimit` at all; update: `$inc usedCount`). Cancelling the order does `$inc -1` in the cancellation transaction. The order stores a **snapshot** of the coupon (see Order).
+Usage counting: the quote only **reads** `usedCount < usageLimit` (a friendly check). The guarantee is one conditional atomic update when the order is created (filter: `usedCount < usageLimit` or no `usageLimit` at all; update: `$inc usedCount`; active and the dates are checked just before, in the same transaction, P5-T02). Cancelling the order does `$inc -1` in the cancellation transaction. The order stores a **snapshot** of the coupon (see Order).
 
 ## Cart (collection `carts`)
 | Field | Type | Rules |

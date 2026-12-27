@@ -149,7 +149,7 @@ Full model: `docs/design/erd.md` (diagram) and `docs/design/data-model.md` (fiel
 - **Purchasable rule:** a line can be added, quoted or ordered only if the variant, its product and the product's category are all active. Deactivating a product or category never rewrites its variants; the check reads all three. Affects P3-T06/T08, P4-T02/T03, P5-T01.
 - **Money invariants added:** variant price `> 0`; order `discount <= subtotal` (so the total never goes negative, EC-08).
 - **Clearing optional indexed fields:** use `$unset`, not `null` (a sparse index still indexes `null`, MongoDB Manual, Sparse Indexes). Applies to the reset-token fields (P2-T07/T08).
-- **To verify when the task comes up (not yet confirmed):** unique multikey + partial index for shipping zones (P4-T01: works on Atlas, see "Shipping zones (P4-T01)"); duplicate-key behavior inside a transaction for the random `orderNumber` (P5-T02, when the order moves into a transaction); `initialStockSet` flag versus other options for `initial_stock` (P3-T05: flag chosen, see "Inventory adjustments (P3-T05)"); hash choice for the reset token (P2-T07).
+- **To verify when the task comes up (not yet confirmed):** unique multikey + partial index for shipping zones (P4-T01: works on Atlas, see "Shipping zones (P4-T01)"); duplicate-key behavior inside a transaction for the random `orderNumber` (P5-T02: documented, it ends the transaction; not tried on Atlas); `initialStockSet` flag versus other options for `initial_stock` (P3-T05: flag chosen, see "Inventory adjustments (P3-T05)"); hash choice for the reset token (P2-T07).
 
 ### Order and payment state machines (P1-T09)
 Full diagrams and transition tables: `docs/design/order-state-machine.md`.
@@ -971,8 +971,45 @@ Agreed with the learner (accepted explicitly: the order number, the address sche
 - **P5-T03:** the script must send `expectedTotal`.
 - **P5-T05:** uses `items.variantId` and `coupon.couponId`.
 
+### Transactional order creation (P5-T02)
+The learner asked the mentor to write the whole task, so these are the mentor's picks; the learner read them with the explanation, asked about `$or` and `session`, and then asked for the task to be closed. Sources through Context7 (current docs, not confirmed to match the installed versions): Mongoose docs ("Transactions", "Note About Parallelism in Transactions", `Model.create()`, `Connection.prototype.transaction()`), MongoDB Manual ("Transactions"; "In-progress Transactions and Write Conflicts"; "In-progress Transactions and Stale Reads"; `$expr`; "Query for Null or Missing Fields").
+
+**A transaction, not compensating steps** (closes the open decision)
+- An order is several writes: the order, each variant, the audit entries, the coupon, the cart. With compensating steps our own code would undo the first ones when a later one fails, and if the server stops in the middle, that code stops too. A transaction that never committed leaves nothing.
+- Everything is in one database (Atlas, a replica set), so a transaction is possible. Compensating steps fit work across separate systems (a payment provider, for example).
+- Cost: `{ session }` on every operation (one that is forgotten silently runs outside the transaction), and orders for the same variant at the same moment may have to run again.
+
+**The whole of `placeOrder` is inside, reads included**
+- Another order that changes the same cart, variant or coupon after our read gives our write a write conflict, and `transaction()` runs the callback again with fresh data. So a double click finds an empty cart the second time and gets `409`. With the cart read outside, both clicks would make an order.
+- `getCart`, `clearCart`, `priceCart`, `findShippingZoneOrThrow` and `findCouponByCodeOrThrow` take an optional `{ session }`; the cart and the quote call them without one. `populate` takes the session from its query (checked on 9.12.3).
+- The callback may run more than once: nothing that cannot be undone (an email) belongs inside.
+- A repeated `orderNumber` ends the transaction (MongoDB Manual, "Transactions": `DuplicateKeyError`), and the global handler answers `409`, as in P5-T01.
+
+**Stock: `takeOrderedStock` in `stockAdjustment.service.js`**
+- One conditional `$inc` per line (`stock: { $gte: quantity }`), one after the other. It answers `{ isTaken, availableQuantity }`, and `placeOrder` throws when `isTaken` is false; that throw undoes the lines already taken.
+- **The order is created first**, because the stock entries need its id. The order of the writes does not change the result.
+- One `variant.stock_adjusted` entry per line, inside the transaction: reason `order_placed`, `meta: { change, orderId }`, the customer as actor. The log is the stock ledger, so a change without its entry must not exist.
+- **`MANUAL_STOCK_REASONS`** (what a request body may send) is now separate from `STOCK_REASONS` (everything the log may hold). Staff sending `order_placed` get `400`. `order_cancelled` comes with P5-T05.
+
+**Coupon: `countCouponUse` in `coupon.service.js`**
+- One conditional `$inc`: `usedCount < usageLimit` (`$expr`, two fields of one document), or no limit at all (`usageLimit: null` also matches a missing field).
+- Only the limit is in the filter, not the dates and `isActive` that `data-model.md` listed: `ensureCouponUsable` has just checked them in the same transaction, and an admin's change after that read is a write conflict.
+
+**What the customer gets**
+- Short stock or a used-up coupon is normally refused by `priceCart`, with the same `409` as the quote. The two conditional updates are the guarantee behind it, and do not depend on that read.
+- If the stock filter itself refuses: `409` naming the product, the same `details` shape as `priceCart`, with the real `availableQuantity` (one more read, only after a refusal). The first version sent `null`, which the web frontend shows as "Out of stock" even when one is left (fixed in the review).
+
+**Known and accepted**
+- A **product or category** hidden at the same moment as the order does not conflict with it (the order writes neither), so that one order can still go through.
+- If the connection drops after the commit, the customer never sees the `201`; trying again answers `409` "Your cart is empty" while the order exists. No double order, but the page should send them to their orders (P5-T04).
+
+**Verification:** 23 cases over HTTP through the real app, on in-memory data with a simulated rollback and a simulated conflict. **Not run against Atlas:** real write conflicts are proved in P5-T03.
+
+**Impact on other tasks**
+- **P5-T05:** add `order_cancelled` to `STOCK_REASONS`; `recordStockChange` already takes an `orderId`.
+
 ## Open (the learner decides during `/plan-task`)
-- Transactions versus compensating steps for order creation.
+- Nothing open now.
 - Subfolders inside `catalog` (promised for the end of Phase 3, P3-T04): it now has 26 files. The mentor suggests staying flat, since the file prefix already gives every file one obvious home.
 
 ## Libraries
