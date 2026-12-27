@@ -39,11 +39,19 @@ const calculateDiscount = (coupon, subtotal) => {
 // Stores nothing. Refuses with 404 (address, coupon) or 409 (no delivery there,
 // empty cart, a line that cannot be bought, a coupon that cannot be used now).
 // Money is in integer piasters.
-export const priceCart = async (user, { addressId, couponCode }) => {
+// session: given by placeOrder, so every read below is part of its transaction.
+// The quote has no transaction and sends none.
+export const priceCart = async (
+  user,
+  { addressId, couponCode },
+  { session } = {},
+) => {
   const address = findAddressOrThrow(user, addressId);
-  const shippingZone = await findShippingZoneOrThrow(address.governorate);
+  const shippingZone = await findShippingZoneOrThrow(address.governorate, {
+    session,
+  });
 
-  const cart = await getCart(user._id);
+  const cart = await getCart(user._id, { session });
 
   if (cart.items.length === 0) throw new AppError('Your cart is empty', 409);
 
@@ -64,7 +72,9 @@ export const priceCart = async (user, { addressId, couponCode }) => {
   }
 
   // No code sent -> no coupon, and no query.
-  const coupon = couponCode ? await findCouponByCodeOrThrow(couponCode) : null;
+  const coupon = couponCode
+    ? await findCouponByCodeOrThrow(couponCode, { session })
+    : null;
   if (coupon) ensureCouponUsable(coupon, cart.subtotal);
 
   const discount = calculateDiscount(coupon, cart.subtotal);

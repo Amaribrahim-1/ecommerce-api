@@ -169,11 +169,17 @@ export const deleteShippingZone = async (actor, id) => {
 // governorates guarantees it, and isActive: true is also what lets this query
 // use that index. 409, not 404: the address is fine, we just do not deliver
 // there now.
-export const findShippingZoneOrThrow = async (governorate) => {
-  const shippingZone = await ShippingZone.findOne({
-    governorates: governorate,
-    isActive: true,
-  });
+// session: given by placeOrder (through priceCart), so the read is part of its
+// transaction.
+export const findShippingZoneOrThrow = async (
+  governorate,
+  { session } = {},
+) => {
+  const shippingZone = await ShippingZone.findOne(
+    { governorates: governorate, isActive: true },
+    null,
+    { session },
+  );
   if (!shippingZone) {
     throw new AppError(`We do not deliver to ${governorate} yet`, 409);
   }

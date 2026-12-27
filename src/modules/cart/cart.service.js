@@ -9,7 +9,7 @@ import { Cart } from './cart.model.js';
 
 // Refuses a line quantity above the current stock. Used by add and update.
 // A friendly check only: nothing is reserved here. The guarantee is the atomic
-// stock deduction when the order is placed (P5-T02).
+// stock deduction when the order is placed (takeOrderedStock).
 const ensureEnoughStock = (variant, quantity) => {
   if (quantity > variant.stock) {
     throw new AppError(
@@ -138,8 +138,10 @@ const getLineIssue = (variant, quantity) => {
 // its issue, never hidden or corrected here: the customer decides what to do.
 // Checkout (priceCart) reads the cart through this function too, and refuses
 // any line with an issue.
-export const getCart = async (userId) => {
-  const cart = await Cart.findOne({ userId }).populate({
+// session: given by placeOrder, so the read is part of its transaction. populate
+// takes it from the query, so it is not repeated below.
+export const getCart = async (userId, { session } = {}) => {
+  const cart = await Cart.findOne({ userId }, null, { session }).populate({
     path: 'items.variantId',
     select: 'sku size color price productId isActive stock',
     // A deleted variant would become null, and its id would be lost. Keep the
@@ -209,9 +211,10 @@ export const removeCartItem = async (userId, variantId) => {
 // DELETE /cart: empties the lines and keeps the cart document, since every
 // customer has one cart. No error when there is nothing to clear, or no cart
 // at all: the customer wanted an empty cart and has one.
-export const clearCart = async (userId) => {
-  await Cart.updateOne({ userId }, { $set: { items: [] } });
-  return await getCart(userId);
+// session: given by placeOrder, so an order that fails leaves the cart full.
+export const clearCart = async (userId, { session } = {}) => {
+  await Cart.updateOne({ userId }, { $set: { items: [] } }, { session });
+  return await getCart(userId, { session });
 };
 
 // PATCH /cart/items/:variantId: replaces the quantity of a line. `quantity` is
