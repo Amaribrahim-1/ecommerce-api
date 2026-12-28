@@ -249,8 +249,9 @@ src/
                              checkout.controller.js, checkout.routes.js (P4-T05)
     orders/                  order.constants.js, order.model.js,
                              orderNumber.service.js, order.validation.js,
-                             order.service.js (placeOrder), order.controller.js,
-                             order.routes.js (P5-T01)
+                             order.service.js, order.controller.js,
+                             order.routes.js (P5-T01), order.me.routes.js (a
+                             customer's own orders, /users/me/orders, P5-T04)
     ...
 scripts/                     seed and other scripts, outside src
 ```
@@ -1040,6 +1041,39 @@ The learner asked the mentor to write the whole task, so these are the mentor's 
 **Impact on other tasks**
 - **P5-T05:** the test orders took real stock, so cancelling one is correct. Once the delete guard is extended, the test product cannot be deleted while those orders are `pending`.
 - **P7-T05 (seed):** the script needs an active product with its initial stock, and a shipping zone with `cairo`.
+
+### Customer order history (P5-T04)
+All proposals were accepted by the learner. The learner wrote `listMyOrders`; at their request the mentor wrote the rest. Sources through Context7: MongoDB Manual ("Use Indexes to Sort Query Results"), Express docs (Router: a router with no matching route passes the request on), Zod docs (`z.enum` with an object), Mongoose docs (`Schema.prototype.index()`, "The `autoIndex` Option"); the installed versions were not compared with the pages.
+
+**Endpoints (customer only)**
+- `GET /api/v1/users/me/orders`: `page`, `limit`, optional `status` (one value; unknown -> `400`). Newest first. No orders -> `200` with `[]`.
+- `GET /api/v1/users/me/orders/:id`: one whole order.
+- Both live in `orders/order.me.routes.js`: the path starts with `/users`, but the work belongs to orders. Rejected: `user.routes.js` (`users` would import a controller of `orders`); a second router inside `order.routes.js` (one file, two prefixes).
+
+**Ownership is in the query, not checked after loading**
+- `{ _id, userId }` in one filter. With "load, then compare", forgetting one `if` shows somebody else's order; here there is nothing to forget.
+- "Not found" and "not yours" give the same `404`.
+
+**The list returns a summary** (`toOrderSummary`): `_id`, `orderNumber`, `createdAt`, `status`, `statusLabel`, `firstItemTitle`, `itemCount`, `total`
+- `firstItemTitle` is more than the task asks: people know an order by what is in it, not by its number.
+- `itemCount` counts different products, not units, like "item" everywhere else, so "Shoe and 1 more" is right. Rejected: whole orders (up to 100 with all their items and addresses, to show one row each).
+
+**The whole order has one shape for its customer** (`toCustomerOrder`)
+- Used by the detail and by `POST /orders`; P5-T05 should use it too.
+- **Staff ids are not sent** (`statusHistory.by`, `cancellation.cancelledBy`), nor `userId`. The roles stay: they are enough to say who did it.
+- The fields are listed one by one, so a new internal field stays hidden by default. Cost: a new public field must be added there. `statusHistory.note` is left out until something writes it.
+- Labels come from `ORDER_STATUS_LABELS` and `PAYMENT_STATUS_LABELS`, one map each; the code is still sent and is what clients compare.
+
+**Index:** `{ userId: 1, createdAt: -1, _id: -1 }`, exactly the filter and the sort of the list. `status` is not in it: one customer has few orders.
+
+**Verification:** both endpoints and the new `POST` shape on in-memory data. The learner confirmed the list in Postman; the detail is still to be confirmed there. **Not run against Atlas by the mentor.** `placeOrder` changed only in what it returns; run `npm run check:race` once more to be sure.
+
+**Impact on other tasks**
+- **P5-T05:** return the order through `toCustomerOrder`.
+- **P6-T01:** staff need the ids, so the admin queue has its own shape; reuse the label maps.
+- **P6-T02:** if staff write a `note` on a status, decide whether the customer sees it.
+- **P6-T03:** add `paidAt` to `toCustomerOrder`, and leave `paymentConfirmedBy` out.
+- **Web frontend:** its orders list expects whole orders (`items`); it must read `firstItemTitle` and `itemCount` before P5-T05 switches that page to the real API.
 
 ## Open (the learner decides during `/plan-task`)
 - Nothing open now.

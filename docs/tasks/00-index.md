@@ -74,7 +74,7 @@ These apply to every task, so the task files do not repeat them.
 | [x] | P5-T01 | Order model and place order (snapshots, no stock yet) | P4-T06, P1-T09 |
 | [x] | P5-T02 | Transactional order creation with atomic stock and coupon usage | P5-T01 |
 | [x] | P5-T03 | Concurrency verification script | P5-T02 |
-| [ ] | P5-T04 | Customer order history | P5-T01 |
+| [x] | P5-T04 | Customer order history | P5-T01 |
 | [ ] | P5-T05 | Customer cancellation | P5-T02 |
 
 ## Phase 6: Fulfilment and admin operations (`phase-6-fulfilment.md`)

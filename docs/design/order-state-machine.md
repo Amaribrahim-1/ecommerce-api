@@ -50,7 +50,7 @@ stateDiagram-v2
 | `delivered` | Delivered |
 | `cancelled` | Cancelled |
 
-The code is what is stored and what the API logic uses. The label is display text, kept in **one map on the server** and returned next to the code (for example `status` and `statusLabel`). An Arabic label set can be added to the same map later without touching the stored data.
+The code is what is stored and what the API logic uses. The label is display text, kept in **one map on the server** (`ORDER_STATUS_LABELS` in `order.constants.js`; `PAYMENT_STATUS_LABELS` for section 2, both P5-T04) and returned next to the code (for example `status` and `statusLabel`). An Arabic label set can be added to the same map later without touching the stored data.
 
 ### Final states
 `delivered` and `cancelled` are final. Nothing leaves them. A return after delivery is a separate entity (ReturnRequest) and never changes the order status or its payment history (brief section 06).

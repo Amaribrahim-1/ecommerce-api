@@ -261,3 +261,65 @@ The learner said they did not know how to do this task at all, so the mentor wro
 **Impact on other tasks**
 - P5-T05 gives the stock back when an order is cancelled. Two cancellations of one order at the same moment are the same kind of race.
 - Run `npm run check:race` again after any change to `placeOrder`, the stock or the coupons.
+
+## 2026-12-29 - P5-T04 Customer order history
+
+The learner wrote `listMyOrders`; the mentor wrote the rest at their request and explained it. Decisions: `docs/02-decisions.md`, "Customer order history (P5-T04)".
+
+**The whole task in one story**
+- Mona ordered yesterday. The order is in the database, but once she closed the page she had no way to see it again.
+- So she gets a list of her orders, and a page for each one. The rule above all others: **Mona sees Mona's orders only.**
+
+**How `listMyOrders` got there (the learner's own fixes)**
+
+| First version | What would happen | Fix |
+|---|---|---|
+| No `userId` in the filter | Mona sees everybody's orders | Added before the review answered, in `find` **and** in `countDocuments` |
+| `await` inside `Promise.all([...])`, none outside | `Promise.all` returns a promise, and a promise cannot be unpacked with `[orders, total]`: `TypeError`, so `500` every time | One `await` outside; the two queries now really run together |
+| `{ userId, status }` when no status was sent | `status: undefined` reaches MongoDB as `null`: an empty list and no error | `status` joins the filter only when it was sent |
+| No sort, then `1` | Random order, then oldest first | `-1` = from the newest down; `_id` decides between equal dates |
+
+**Three ideas**
+
+| Idea | In one sentence |
+|---|---|
+| Ownership in the query | Ask for "order 5 **of Mona**", instead of taking order 5 and then checking whose it is. A forgotten `if` would show it to the wrong person; here there is nothing to forget |
+| List and detail are different | The list is a row to recognise an order; the detail is the whole receipt. Sending the receipt for every row is waste |
+| Send what the customer needs, not what is stored | The stored order holds ids of our staff. Naming the fields to send is safer than removing the secret ones: a new secret field stays hidden by itself |
+
+**Question the learner asked**
+
+| Question | Answer |
+|---|---|
+| What is the problem your suggestions solve? | Seen on the JSON of one order: the id of the employee who accepted it reached Mona; `pending` meant two things (waiting for us, not paid yet); and `POST /orders` and the detail would return two shapes of one order |
+
+**Traps**
+- A field that is not in the schema (`statusLabel`), set on a Mongoose document, disappears from the JSON without an error. Build a new plain object.
+- "Not yours" and "does not exist" must give the same `404`, or the answer says that the id is real.
+- No orders is `200` with `[]`, not a `404`: "you have none" is a normal answer.
+
+**How it is built, file by file**
+1. `order.constants.js`: `ORDER_STATUS_LABELS`, `PAYMENT_STATUS_LABELS`.
+2. `order.model.js`: the index `{ userId, createdAt: -1, _id: -1 }`, the same as the filter and the sort.
+3. `order.validation.js`: `listMyOrdersQuerySchema`.
+4. `order.service.js`: `listMyOrders` with `toOrderSummary`; `getMyOrder` with `toCustomerOrder`, which `placeOrder` uses too.
+5. `order.controller.js`, `order.me.routes.js` (new), and the mount in `routes.js`.
+
+**Review (2026-12-29): "Ready"**
+- No bug found. The mentor reviewed mostly the mentor's own code, so the Postman checks below matter.
+- Improved: `order-state-machine.md` now names the two label maps, and the folder tree the new functions.
+
+**Verification**
+- Learner, in Postman: the list ("all fine", no cases listed).
+- Mentor: ESLint and Prettier clean; both endpoints over HTTP and the result of `placeOrder`, on in-memory data only, **not** on Atlas.
+- Learner still to confirm: customer B opening A's order -> `404`; the old price after a product's price changes; a new order returns the same shape as the detail; the new index in Atlas; `npm run check:race` again, because the last line of `placeOrder` changed.
+
+**Concepts learned**
+- Ownership in the query; summary and detail; `Promise.all` with one `await`; `map`; a compound index that matches the sort; one label map for the whole API.
+
+**To study next:** "ownership in queries vs checking after loading". Then write `getMyOrder` again without looking.
+
+**Impact on other tasks**
+- P5-T05: find the order by `_id` and `userId` together again, and return it through `toCustomerOrder`.
+- P6-T01: staff get their own shape, with the same labels.
+- P6-T03: add `paidAt` to `toCustomerOrder`; `paymentConfirmedBy` stays out.

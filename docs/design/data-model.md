@@ -174,7 +174,7 @@ An order is a closed financial event: it must explain itself years later, even i
 ### OrderItem (embedded in Order)
 `productId` and `variantId` (references: trace and restock), `sku`, `title`, `size`, `color`, `unitPrice`, `quantity`, `lineTotal` (snapshots).
 
-Indexes: `orderNumber` unique; `{ userId, createdAt: -1 }` (customer history, added with P5-T04); `{ status, createdAt: -1 }` (staff queue, added with P6-T01).
+Indexes: `orderNumber` unique; `{ userId, createdAt: -1, _id: -1 }` (customer history, P5-T04); `{ status, createdAt: -1 }` (staff queue, added with P6-T01).
 
 Why items, statusHistory and shipment are embedded: bounded, always read with the order, snapshots, and a status change plus its history entry is one write on one document (atomic). That allows a conditional update such as "set `accepted` only if the status is still `pending`", so two staff members cannot both win.
 
