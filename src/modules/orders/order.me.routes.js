@@ -1,8 +1,12 @@
 import { Router } from 'express';
 import { ROLES } from '../../common/constants/roles.js';
 import { validation } from '../../common/middlewares/validation.js';
+import { idParamsSchema } from '../../common/validators/objectIdSchema.js';
 import { authenticate, authorize } from '../auth/auth.middleware.js';
-import { listMyOrdersController } from './order.controller.js';
+import {
+  getMyOrderController,
+  listMyOrdersController,
+} from './order.controller.js';
 import { listMyOrdersQuerySchema } from './order.validation.js';
 
 // A customer's own orders, mounted at /api/v1/users/me/orders. The path starts
@@ -18,4 +22,13 @@ myOrderRouter.get(
   '/',
   validation({ query: listMyOrdersQuerySchema }),
   listMyOrdersController,
+);
+
+// The order id comes from the client, so ownership is checked in the service.
+// Order of checks: 401 -> 403 -> 400 (not a valid id) -> 404 (not found, or
+// not this customer's).
+myOrderRouter.get(
+  '/:id',
+  validation({ params: idParamsSchema }),
+  getMyOrderController,
 );

@@ -31,6 +31,13 @@ export const PAYMENT_STATUSES = Object.freeze({
   VOIDED: 'voided', // cancelled before any money was collected
 });
 
+// Same idea as ORDER_STATUS_LABELS, sent as paymentStatusLabel.
+export const PAYMENT_STATUS_LABELS = Object.freeze({
+  [PAYMENT_STATUSES.PENDING]: 'Payment due on delivery',
+  [PAYMENT_STATUSES.PAID]: 'Paid',
+  [PAYMENT_STATUSES.VOIDED]: 'Not charged (order cancelled)',
+});
+
 // Cash on Delivery only in the MVP. A payment gateway adds its method here.
 export const PAYMENT_METHODS = Object.freeze({
   COD: 'cod',

@@ -6,9 +6,52 @@ import { takeOrderedStock } from '../catalog/stockAdjustment.service.js';
 import { priceCart } from '../checkout/pricing.service.js';
 import { countCouponUse } from '../coupons/coupon.service.js';
 import { findAddressOrThrow } from '../users/address.service.js';
-import { ORDER_STATUS_LABELS, ORDER_STATUSES } from './order.constants.js';
+import {
+  ORDER_STATUS_LABELS,
+  ORDER_STATUSES,
+  PAYMENT_STATUS_LABELS,
+} from './order.constants.js';
 import { Order } from './order.model.js';
 import { createOrderNumber } from './orderNumber.service.js';
+
+// One whole order as its customer sees it. Every customer endpoint that returns
+// an order uses it, so the order always has one shape.
+// The fields are written one by one (unlike toStaffProduct): the order also
+// holds staff ids (statusHistory.by, cancellation.cancelledBy), and a field
+// added to the model later stays hidden until someone adds it here.
+// byRole and cancelledByRole are enough to say "you" or "the store" did it.
+// Every price is the copy saved with the order; the catalog is not read.
+const toCustomerOrder = (order) => ({
+  _id: order._id,
+  orderNumber: order.orderNumber,
+  createdAt: order.createdAt,
+  status: order.status,
+  statusLabel: ORDER_STATUS_LABELS[order.status],
+  statusHistory: order.statusHistory.map((entry) => ({
+    status: entry.status,
+    statusLabel: ORDER_STATUS_LABELS[entry.status],
+    at: entry.at,
+    byRole: entry.byRole,
+  })),
+  paymentMethod: order.paymentMethod,
+  paymentStatus: order.paymentStatus,
+  paymentStatusLabel: PAYMENT_STATUS_LABELS[order.paymentStatus],
+  items: order.items,
+  shippingAddress: order.shippingAddress,
+  coupon: order.coupon,
+  subtotal: order.subtotal,
+  discount: order.discount,
+  shippingFee: order.shippingFee,
+  total: order.total,
+  currency: order.currency,
+  // These two are absent until they happen: JSON leaves out undefined.
+  shipment: order.shipment,
+  cancellation: order.cancellation && {
+    cancelledAt: order.cancellation.cancelledAt,
+    cancelledByRole: order.cancellation.cancelledByRole,
+    reason: order.cancellation.reason,
+  },
+});
 
 // POST /orders: turns the customer's cart into an order. Every amount comes from
 // priceCart, the same function as the quote, so the two totals are always equal.
@@ -92,7 +135,7 @@ export const placeOrder = async (user, data) => {
 
     await clearCart(user._id, { session });
 
-    return order;
+    return toCustomerOrder(order);
   });
 };
 
@@ -131,4 +174,14 @@ export const listMyOrders = async (userId, { status, page, limit }) => {
   ]);
 
   return { orders: orders.map(toOrderSummary), total };
+};
+
+// GET /users/me/orders/:id. The order is asked for by its id and its owner
+// together, so another customer's order is never loaded. "Not found" and "not
+// yours" give the same 404, which never reveals that the id exists.
+export const getMyOrder = async (userId, orderId) => {
+  const order = await Order.findOne({ _id: orderId, userId });
+  if (!order) throw new AppError('Order not found', 404);
+
+  return toCustomerOrder(order);
 };

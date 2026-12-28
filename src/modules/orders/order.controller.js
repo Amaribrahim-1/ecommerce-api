@@ -1,6 +1,6 @@
 import { buildPaginationMeta } from '../../common/http/buildPaginationMeta.js';
 import { sendSuccess } from '../../common/http/sendSuccess.js';
-import { listMyOrders, placeOrder } from './order.service.js';
+import { getMyOrder, listMyOrders, placeOrder } from './order.service.js';
 
 // HTTP in and out only. The rules live in order.service.js.
 
@@ -21,4 +21,11 @@ export const listMyOrdersController = async (req, res) => {
   const meta = buildPaginationMeta({ ...req.validated.query, total });
 
   sendSuccess(res, 200, { orders }, meta);
+};
+
+// GET /users/me/orders/:id. Both ids go to the service: whose order (token) and
+// which one (path). It answers 404 when the two do not match.
+export const getMyOrderController = async (req, res) => {
+  const order = await getMyOrder(req.currentUser._id, req.validated.params.id);
+  sendSuccess(res, 200, { order });
 };
