@@ -205,7 +205,8 @@ src/
                              catalog when shipping needed them),
                              isoDateTime.js (P4-T04, moved from audit when
                              coupons needed it)
-    utils/                   buildMergePatchUpdate.js (PATCH body -> $set/$unset, P3-T03)
+    utils/                   buildMergePatchUpdate.js (PATCH body -> $set/$unset, P3-T03),
+                             escapeRegex.js (moved from users in P6-T01)
     email/                   sendEmail.js (the only file that talks to Resend, P2-T07)
     constants/               roles.js, governorates.js (P2-T09)
   modules/
@@ -251,7 +252,8 @@ src/
                              orderNumber.service.js, order.validation.js,
                              order.service.js, order.controller.js,
                              order.routes.js (P5-T01), order.me.routes.js (a
-                             customer's own orders, /users/me/orders, P5-T04)
+                             customer's own orders, /users/me/orders, P5-T04),
+                             order.admin.routes.js (P6-T01)
     ...
 scripts/                     seed and other scripts, outside src
 ```
@@ -1116,6 +1118,48 @@ All seven proposals were accepted by the learner. The learner wrote `CANCELLABLE
 - **P6-T01:** its `status` index will help the delete guard as well.
 - **P7-T01 (emails):** send after `cancelOrder` returns, never inside: the transaction may run twice.
 - **P7-T02 (report):** leave out `cancelled` orders; `voided` is not money owed.
+
+### Admin order queue (P6-T01)
+The learner accepted the four proposals of part 1 (marked below), then asked the mentor to write the whole task. The choices of parts 2 and 3 are the mentor's, explained to the learner afterwards; they may revisit any of them. Sources through Context7: MongoDB Manual ("The ESR (Equality, Sort, Range) Guideline"; "Use Indexes to Sort Query Results"; "Explain Results"; "$regex"), Mongoose docs ("Populate", "What If There's No Foreign Document?"), Zod docs (`z.string().pipe()`), Express docs ("Migrating to Express 5", the query parser). The pages are the current docs; Mongoose 9.12.3, Zod 4.6.7 and Express 5.3.0 are installed.
+
+**Endpoints (admin and order operator, `orders/order.admin.routes.js`)**
+- `GET /api/v1/admin/orders`: the queue and the search. Every filter is optional, and they combine (AND).
+- `GET /api/v1/admin/orders/:id`: one whole order, any customer's.
+- There is no ownership check: the role is the only protection, so the guard is set once for the whole router.
+
+**Filters**
+- **`status`: one or several with commas** (`status=accepted,packing`). *Accepted by the learner.* The value is always one text; it is split, then every piece is checked. Rejected: repeating the key (text for one value, array for two; it now answers `400`). The customer's list still takes one status.
+- `paymentStatus` (one value), `from` / `to` (as in the audit log: full date and time, both ends inclusive, `from` after `to` -> `400`). A `+` in a URL means a space, so an offset is sent as `%2B02:00`, or the time with `Z`.
+- **`orderNumber`: a part is enough**, any case, regex characters escaped. On the phone people read only the end. Cost: an unanchored regex cannot use an index well; accepted, staff search one order at a time.
+- **`email`: the whole address** (`emailSchema`; a part -> `400`). It is turned into a user id first (`findUserIdByEmail` in `user.service.js`), and the existing `userId` index does the rest. No such account -> `200` with `[]`. Rejected: a partial match, as in `/admin/users`: "gmail" would put thousands of ids into the filter.
+- `customerId`, but not together with `email` -> `400`: both say which customer, and one would silently win.
+
+**Oldest first by default** (`sort=createdAt`; `-createdAt` is newest first). *Accepted by the learner.* It is a work queue: who waits longest is served first. Cost: without a status, page 1 holds the oldest finished orders, so an "all orders" screen sends `-createdAt`. `_id` always turns with `createdAt`, or the index could not give the order.
+
+**The row is a summary** (`toStaffOrderSummary`). *Accepted by the learner.* The customer's row plus `paymentStatus`, `paymentStatusLabel`, `customer { _id, name }` and `governorate`.
+- The name comes from `populate`: one more query for the whole page. Rejected: `recipientName` (who receives the parcel, maybe not the customer); whole orders.
+- Phone and email show only when one order is opened.
+
+**The whole order for staff** (`toStaffOrder`) = `toCustomerOrder` + `customer` with email and phone, the staff ids (`statusHistory.by`, `cancellation.cancelledBy`) and `allowedActions`. A field added for the customer shows for staff too. The ids come without names, as in the audit log.
+
+**`allowedActions`: what staff can do now**, as the state it leads to: the next status, `paid`, `cancelled`
+- Calculated on the server, so the client needs no copy of the rules. The forward moves are `NEXT_ORDER_STATUS` in `order.constants.js`; P6-T02 must use the same map.
+- **Advice for the screen, never the guard.** The order can change after it was read, so each action still checks inside its own update.
+
+**Two indexes.** *Accepted by the learner.* `{ status, createdAt, _id }` for the queue (a few statuses with `$in` are merged in order, without a sort in memory) and `{ createdAt, _id }` for the list without a status. Rejected: one for each filter (`paymentStatus` nearly always comes with a status); only the first (the full list would be sorted in memory).
+
+**`escapeRegex` moved from `user.service.js` to `common/utils/`:** two modules use it now, and a protection must not exist in two copies.
+
+**Verification**
+- Mentor: ESLint and Prettier clean; 56 checks over HTTP through the real app, on in-memory data. **Not run against Atlas**, and `explain()` was not run, so the use of the two indexes is what the docs say, not something measured here.
+- Learner: nothing confirmed in Postman yet.
+
+**Impact on other tasks**
+- **P6-T02, P6-T03, P6-T04:** answer with `toStaffOrder`. `order.userId` must be populated for it.
+- **P6-T02:** if staff write a `note` on a status, add it in `toHistoryEntry` (everyone sees it) or in `toStaffOrder` (staff only).
+- **P6-T03:** `paidAt` goes into `toCustomerOrder`, `paymentConfirmedBy` only into `toStaffOrder`.
+- **P7-T02 (report):** it needs the same `from` / `to` rules; that will be their third use, so move them to `common` then.
+- **Web frontend:** its queue expects whole orders; it must read `firstItemTitle`, `itemCount` and `governorate`, and expect `400` for a part of an email.
 
 ## Open (the learner decides during `/plan-task`)
 - Nothing open now.

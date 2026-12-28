@@ -162,6 +162,6 @@ This is the base for P6-T02 (transitions), P5-T05 / P6-T04 (cancellation) and P6
 ---
 
 ## 4. What this file leaves to later tasks
-- Endpoint shape for transitions (one `PATCH .../status` reading the table, or one route per action): P6-T02. Either way the table above is the single source of truth, kept in one place in the orders module.
+- Endpoint shape for transitions (one `PATCH .../status` reading the table, or one route per action): P6-T02. Either way the table above is the single source of truth, kept in one place in the orders module. Its forward moves (T1 to T4) are already in code: `NEXT_ORDER_STATUS` in `order.constants.js` (P6-T01), used for `allowedActions`.
 - Whether a plain transition (T1 to T4) writes its audit entry in a transaction with the status update: P6-T02 (recommended: yes, so a status change never exists without its audit entry).
 - Known gap, accepted for the MVP: a COD customer who refuses the parcel at the door has no path (`shipped` cannot be cancelled). A future `delivery_failed` state (with restock) is the usual answer; it is not in the brief's status list, so it waits until after the MVP.

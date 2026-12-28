@@ -80,7 +80,7 @@ These apply to every task, so the task files do not repeat them.
 ## Phase 6: Fulfilment and admin operations (`phase-6-fulfilment.md`)
 | | ID | Task | Depends on |
 |---|---|---|---|
-| [ ] | P6-T01 | Admin order queue | P5-T04 |
+| [x] | P6-T01 | Admin order queue | P5-T04 |
 | [ ] | P6-T02 | Order status transitions | P6-T01 |
 | [ ] | P6-T03 | COD payment confirmation | P6-T02 |
 | [ ] | P6-T04 | Staff cancellation | P6-T02, P5-T05 |
