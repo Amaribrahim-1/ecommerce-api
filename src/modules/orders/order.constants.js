@@ -12,6 +12,16 @@ export const ORDER_STATUSES = Object.freeze({
   CANCELLED: 'cancelled',
 });
 
+// A customer may cancel only before the store starts preparing the order.
+export const CUSTOMER_CANCELLABLE_STATUSES = Object.freeze([
+  ORDER_STATUSES.PENDING,
+  ORDER_STATUSES.ACCEPTED,
+]);
+
+// Longest reason for a cancellation. A practical limit, the same as
+// AUDIT_NOTE_MAX.
+export const ORDER_CANCEL_REASON_MAX = 500;
+
 // What people read instead of the code, sent next to it as statusLabel. Display
 // text only: the code is what is stored and compared. One map, so the customer
 // and the staff read the same words.

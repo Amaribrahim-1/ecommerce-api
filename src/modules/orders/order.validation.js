@@ -3,7 +3,11 @@ import { objectIdSchema } from '../../common/validators/objectIdSchema.js';
 import { optionalText } from '../../common/validators/optionalText.js';
 import { paginationSchema } from '../../common/validators/paginationSchema.js';
 import { COUPON_CODE_MAX } from '../coupons/coupon.constants.js';
-import { ORDER_STATUSES, PAYMENT_METHODS } from './order.constants.js';
+import {
+  ORDER_CANCEL_REASON_MAX,
+  ORDER_STATUSES,
+  PAYMENT_METHODS,
+} from './order.constants.js';
 
 // POST /orders. The customer chooses where it goes, the coupon and how to pay.
 // Unknown keys (total, status, paymentStatus, userId, items, ...) are stripped
@@ -40,4 +44,11 @@ export const listMyOrdersQuerySchema = z.object({
       error: `status must be one of: ${Object.values(ORDER_STATUSES).join(', ')}`,
     })
     .optional(),
+});
+
+// POST /users/me/orders/:id/cancel. The reason is optional for a customer, so a
+// request without a body is fine. Unknown keys (status, cancelledBy, ...) are
+// stripped: the client asks to cancel, it never chooses the new state.
+export const cancelMyOrderSchema = z.object({
+  reason: optionalText('Reason', ORDER_CANCEL_REASON_MAX),
 });

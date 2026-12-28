@@ -1,15 +1,25 @@
 import mongoose from 'mongoose';
 import { AppError } from '../../common/errors/AppError.js';
+import {
+  AUDIT_ACTIONS,
+  AUDIT_ENTITY_TYPES,
+} from '../audit/auditLog.constants.js';
+import { recordAudit } from '../audit/auditLog.service.js';
 import { CART_LINE_ISSUES } from '../cart/cart.constants.js';
 import { clearCart } from '../cart/cart.service.js';
-import { takeOrderedStock } from '../catalog/stockAdjustment.service.js';
+import {
+  returnOrderedStock,
+  takeOrderedStock,
+} from '../catalog/stockAdjustment.service.js';
 import { priceCart } from '../checkout/pricing.service.js';
-import { countCouponUse } from '../coupons/coupon.service.js';
+import { countCouponUse, releaseCouponUse } from '../coupons/coupon.service.js';
 import { findAddressOrThrow } from '../users/address.service.js';
 import {
+  CUSTOMER_CANCELLABLE_STATUSES,
   ORDER_STATUS_LABELS,
   ORDER_STATUSES,
   PAYMENT_STATUS_LABELS,
+  PAYMENT_STATUSES,
 } from './order.constants.js';
 import { Order } from './order.model.js';
 import { createOrderNumber } from './orderNumber.service.js';
@@ -182,6 +192,126 @@ export const listMyOrders = async (userId, { status, page, limit }) => {
 export const getMyOrder = async (userId, orderId) => {
   const order = await Order.findOne({ _id: orderId, userId });
   if (!order) throw new AppError('Order not found', 404);
+
+  return toCustomerOrder(order);
+};
+
+// Called only after the conditional update of cancelOrder matched nothing, to
+// choose the answer. The update has already refused, so this read decides
+// nothing. orderFilter holds the owner too, so a customer gets the same 404 for
+// "not found" and "not yours", and never learns the state of another order.
+const explainRefusedCancel = async (orderFilter, session) => {
+  const order = await Order.findOne(orderFilter)
+    .select('status')
+    .session(session);
+  if (!order) return new AppError('Order not found', 404);
+
+  return new AppError(
+    `This order cannot be cancelled now; its status is "${ORDER_STATUS_LABELS[order.status]}"`,
+    409,
+  );
+};
+
+// Cancels one order, for whoever may do it. It knows nothing about roles: the
+// caller says which order (orderFilter) and from which statuses
+// (allowedStatuses). cancelMyOrder is the customer's; staff get their own small
+// function next to it (P6-T04).
+// Everything is saved together or not at all; same rules as placeOrder.
+// actor: who cancels, written on the order and in the audit log.
+// Returns the order document after the change; the caller shapes the answer.
+const cancelOrder = async (actor, orderFilter, { allowedStatuses, reason }) =>
+  mongoose.connection.transaction(async (session) => {
+    const now = new Date();
+
+    // "Is it still allowed?" is a condition in the filter, checked by MongoDB in
+    // the same step as the change. With a read and an if before it, two clicks
+    // at the same moment would both see "pending" and both cancel.
+    // returnDocument 'before': the audit log needs the old status, and more than
+    // one is allowed. So this is the order BEFORE the change; never return it.
+    const oldOrder = await Order.findOneAndUpdate(
+      { ...orderFilter, status: { $in: allowedStatuses } },
+      {
+        $set: {
+          status: ORDER_STATUSES.CANCELLED,
+          // The order was never delivered, so no cash was collected.
+          paymentStatus: PAYMENT_STATUSES.VOIDED,
+          cancellation: {
+            cancelledAt: now,
+            cancelledBy: actor._id,
+            cancelledByRole: actor.role,
+            reason,
+          },
+        },
+        // $push adds to the history; the old entries stay as they are.
+        $push: {
+          statusHistory: {
+            status: ORDER_STATUSES.CANCELLED,
+            at: now,
+            by: actor._id,
+            byRole: actor.role,
+          },
+        },
+      },
+      { returnDocument: 'before', runValidators: true, session },
+    );
+
+    // null = the filter matched nothing. That is not an error by itself, so we
+    // throw: nothing below may run for an order that was not cancelled just now.
+    // This is what gives the stock back only once: a second click stops here.
+    if (!oldOrder) throw await explainRefusedCancel(orderFilter, session);
+
+    // Give back what placeOrder took. The items and the coupon never change, so
+    // the old order is fine here. One line after the other, as in placeOrder.
+    for (const { variantId, quantity } of oldOrder.items) {
+      await returnOrderedStock(
+        actor,
+        { variantId, quantity, orderId: oldOrder._id },
+        { session },
+      );
+    }
+    if (oldOrder.coupon) {
+      await releaseCouponUse(oldOrder.coupon.couponId, { session });
+    }
+
+    // Two entries: the journey and the money are two separate states.
+    await recordAudit(
+      {
+        actor,
+        action: AUDIT_ACTIONS.ORDER_STATUS_CHANGED,
+        entityType: AUDIT_ENTITY_TYPES.ORDER,
+        entityId: oldOrder._id,
+        before: { status: oldOrder.status },
+        after: { status: ORDER_STATUSES.CANCELLED },
+      },
+      { session },
+    );
+    await recordAudit(
+      {
+        actor,
+        action: AUDIT_ACTIONS.ORDER_PAYMENT_STATUS_CHANGED,
+        entityType: AUDIT_ENTITY_TYPES.ORDER,
+        entityId: oldOrder._id,
+        before: { paymentStatus: oldOrder.paymentStatus },
+        after: { paymentStatus: PAYMENT_STATUSES.VOIDED },
+      },
+      { session },
+    );
+
+    // Only for the answer: oldOrder still shows the old status. With the session,
+    // so it sees the change made above.
+    return Order.findById(oldOrder._id).session(session);
+  });
+
+// POST /users/me/orders/:id/cancel. The customer's rules: only their own order
+// (userId in the filter, as in getMyOrder), and only before the store starts
+// preparing it.
+// user: req.currentUser. reason: undefined when the customer gave none.
+export const cancelMyOrder = async (user, orderId, reason) => {
+  const order = await cancelOrder(
+    user,
+    { _id: orderId, userId: user._id },
+    { allowedStatuses: CUSTOMER_CANCELLABLE_STATUSES, reason },
+  );
 
   return toCustomerOrder(order);
 };

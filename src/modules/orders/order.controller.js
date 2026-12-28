@@ -1,6 +1,11 @@
 import { buildPaginationMeta } from '../../common/http/buildPaginationMeta.js';
 import { sendSuccess } from '../../common/http/sendSuccess.js';
-import { getMyOrder, listMyOrders, placeOrder } from './order.service.js';
+import {
+  cancelMyOrder,
+  getMyOrder,
+  listMyOrders,
+  placeOrder,
+} from './order.service.js';
 
 // HTTP in and out only. The rules live in order.service.js.
 
@@ -27,5 +32,17 @@ export const listMyOrdersController = async (req, res) => {
 // which one (path). It answers 404 when the two do not match.
 export const getMyOrderController = async (req, res) => {
   const order = await getMyOrder(req.currentUser._id, req.validated.params.id);
+  sendSuccess(res, 200, { order });
+};
+
+// POST /users/me/orders/:id/cancel. The whole user is passed, not only its id:
+// the order and the audit log also store the role of who cancelled. 200, not
+// 201: nothing new is created.
+export const cancelMyOrderController = async (req, res) => {
+  const order = await cancelMyOrder(
+    req.currentUser,
+    req.validated.params.id,
+    req.validated.body.reason,
+  );
   sendSuccess(res, 200, { order });
 };
