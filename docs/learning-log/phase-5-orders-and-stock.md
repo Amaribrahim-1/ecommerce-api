@@ -172,3 +172,92 @@ The learner asked the mentor to write the whole task, then asked about the code 
 - P5-T03 proves the race on the real database.
 - P5-T04: after a lost connection the order may exist although the customer saw no answer; the orders list is where they find out.
 - P5-T05 gives the stock and the coupon use back; it adds `order_cancelled` and can reuse `recordStockChange`.
+
+## 2026-12-29 - P5-T03 Concurrency verification script
+
+The learner said they did not know how to do this task at all, so the mentor wrote the script and explained it. The learner ran it on the real API and Atlas. Decisions: `docs/02-decisions.md`, "Concurrency verification script (P5-T03)".
+
+**The whole task in one story**
+- One shoe is left, and 5 customers press "confirm" in the same second. P5-T02 put a guard on the stock, but nobody had ever seen it work.
+- So we hire 5 **actors**, let them all rush at the shoe, and watch the guard.
+- The script is the director. It is not part of the shop: it adds nothing to the API. It stands outside, like Postman, and **proves** that the earlier code works.
+
+**Why not Postman?**
+- By the time you press Send again, the first request has finished. The second one finds 0 and is refused, and even code with **no guard** would do that.
+- The danger exists only when two requests read "1 left" before either of them writes. That is a **race condition**.
+
+**What the script does**
+
+| # | Step | Why |
+|---|---|---|
+| 1 | Logs in the admin and 5 customers | Everything goes through the API, as in real life |
+| 2 | Sets the stock to 1 | With 13 units all five would buy, and nothing would be tested |
+| 3 | Each customer clears the cart, adds one unit, asks for a quote | All five can: a cart reserves nothing. The order needs `expectedTotal` |
+| 4 | Sends the 5 orders together | The race itself |
+| 5 | Counts: 1 created, 4 refused **because of the stock**, stock 0 | The verdict |
+| 6 | Again with a one-use coupon and a stock of 10 | Now the stock is enough for all, so only the coupon can refuse |
+
+**How the stock of the first variant moved**
+
+| Moment | Change | Stock |
+|---|---|---|
+| Before | | 13 |
+| Prepare scenario A | -12 | 1 |
+| One order wins | -1 | 0 |
+| Prepare scenario B | +10 | 10 |
+| One order wins | -1 | **9** |
+
+- So a passing run always ends at 9. If all five had passed with the coupon, it would be 5.
+- The same journey is in the audit log: the stock ledger from P3-T05 explains every number.
+
+**Four ideas**
+
+| Idea | In one sentence |
+|---|---|
+| Sending together | Call five restaurants one after the other, **then** wait for all the food. `map` makes the calls, `Promise.all` waits. An `await` inside a loop waits for each meal before the next call, and there is no race |
+| Prepare first, race after | If each customer also logged in and filled a cart during the race, they would reach the order at different times |
+| `fetch` does not throw on a `409` | Its job is to deliver the answer, and "no" is an answer. It throws only when no answer comes. So the status must be checked by hand |
+| "4 failed" is not proof | They could fail because the total changed, which is a `409` too. A test must check that it failed **for the reason it is testing** |
+
+**Questions the learner asked**
+
+| Question | Answer |
+|---|---|
+| What are you doing exactly? Explain the flow without code | The story above. The script tests the shop from outside |
+| Isn't the stock in the variant? Why do I write a product id? | Right, it is. The product id is only the door: the staff product page returns all its variants with their stock, and the script takes the first one |
+| Where did the 9 come from? My stocks are 13, 5, 0, 2, 7 | It was the number **after** the run: 10 minus one sale. The other four variants are not touched |
+| Why did 13 become 9? | The script does not continue from your number. It sets the number each test needs |
+
+**Traps**
+- Each run logs in 6 times, and the login limit was 10 in 15 minutes: the second run would get `429`. The limit is higher in the local `.env` only, never in the code.
+- Adding to a cart increases what is there. Whoever lost the last race still has the shoe, so the cart is cleared first.
+- The stock must be set before the carts: an item with 0 cannot be added.
+- A stock change of 0 is a `400`, so nothing is sent when the stock is already right.
+- A used coupon stays used, so every run makes a new one.
+- The first version printed nothing while it worked, and it looked stuck. A slow script should say what it is doing.
+
+**How it is built, file by file**
+1. `scripts/check-race.js`: read it from the bottom, starting at `checkRaces`.
+   - `sendRequest` returns any answer (the race); `callApi` throws on a refusal (the setup).
+   - `prepareCustomer`, `setStock`, `prepareOrder`: steps 1 to 3.
+   - `race`: step 4. `reportChecks`: step 5.
+2. `config/index.js`: `getRaceCheckConfig()`, outside the server's schema like the seed.
+3. `package.json` (`check:race`), `.env.example` (`RACE_*`).
+
+**Review (`/review-task`, 2026-12-29): "Ready"**
+- No bug found. The mentor reviewed the mentor's own code, so the run on Atlas is the evidence that counts.
+- Improved: the script prints the SKU it sells and its stock before it starts, because the 9 was a surprise.
+
+**Verification**
+- Learner, on the real API and Atlas: every check `PASS`, first variant at 9.
+- Mentor: ESLint and Prettier clean. The script tested on a fake API: it passes with the guard, and fails without it, on a wrong reason, and on a `500`. A test that cannot fail proves nothing.
+- Not done yet (steps in the task file and in `docs/02-decisions.md`): take the guard out, write down what you expect, run it, then put it back.
+
+**Concepts learned**
+- Race condition; concurrent vs one after the other; `Promise.all`; `fetch` and HTTP statuses; testing from outside; checking the reason, not only the result; exit code (`0` = fine, `1` = failed).
+
+**To study next:** `Promise.all` vs `Promise.allSettled` (MDN). Then answer without looking: if the five orders were sent with `await` in a loop, what would the script print, and what would it prove?
+
+**Impact on other tasks**
+- P5-T05 gives the stock back when an order is cancelled. Two cancellations of one order at the same moment are the same kind of race.
+- Run `npm run check:race` again after any change to `placeOrder`, the stock or the coupons.

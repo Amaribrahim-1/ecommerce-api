@@ -1008,6 +1008,39 @@ The learner asked the mentor to write the whole task, so these are the mentor's 
 **Impact on other tasks**
 - **P5-T05:** add `order_cancelled` to `STOCK_REASONS`; `recordStockChange` already takes an `orderId`.
 
+### Concurrency verification script (P5-T03)
+The learner asked the mentor to write the whole task, so these are the mentor's picks; the learner went through the flow in chat and then ran it. Sources through Context7: Node.js v24 docs (Globals, `fetch`; Process, `process.exitCode`), MDN ("Window: fetch() method"), Mongoose docs ("Transactions"; pages for 9.13.6, installed 9.12.3).
+
+**`scripts/check-race.js`, run with `npm run check:race`**
+- A client only: it uses the API over HTTP, setup included, and never opens the database. Development database only: every run leaves two test orders and one used coupon.
+- Scenario A: stock 1, 5 customers. Scenario B: a coupon with one use, stock 10, 5 customers. Exit code `0` when every check matches, `1` otherwise.
+- **The reason of every refusal is checked, not only the `409`.** A changed total or an empty cart is a `409` too, and "1 created, 4 refused" would then look like a working guard. The coupon refusal has no code, so its message is compared: changing that text in `coupon.service.js` means changing it in the script.
+- `Promise.all`, not `allSettled`: `fetch` does not reject on a `409`. It rejects when there is no answer at all, and then the result means nothing.
+
+**Settings**
+- `RACE_*` env keys, read by `getRaceCheckConfig()` and outside the main schema, like the seed: the server never needs them.
+- **The login limit is raised in the local `.env` only** (`AUTH_RATE_LIMIT_MAX=100`). A run logs in 6 times, so with the default of 10 the second run gets `429`. Rejected: saving tokens in a file (secrets on disk that expire), signing tokens in the script (it would hold the server's key and no longer be a client).
+
+**Test data**
+- The script logs in `race1..race5@example.com` and registers them when they do not exist.
+- One fixed product (`RACE_PRODUCT_ID`). The script sells its **first variant**, and prints the SKU. A product id and not a variant id, because the stock is read through `GET /admin/products/:id`; no endpoint gives one variant.
+- The stock is set with a `correction` of the difference, and **not put back** at the end: a passing run always leaves 9 (10 minus one sale). Putting it back would hide the number the run is checked by. Rejected: a new product for every run (they would pile up in the shop).
+- A new coupon for every run, because a used one stays used. The cart is cleared first, because the customers who lost still have the unit in it.
+
+**What removing the guard should show** (a prediction from the code and the docs, **not run yet**)
+- Removing only `stock: { $gte: quantity }` from `takeOrderedStock`: still one order. The second write to the same variant is a write conflict, the transaction runs again, and `priceCart` then reads 0.
+- Removing `session` from that update as well: several orders and a negative stock. The write is then outside the transaction, so there is no conflict and no condition.
+- So there are two guards, and either one is enough on its own for the last unit.
+
+**Verification**
+- Learner, on the real API and Atlas (2026-12-29): every check `PASS`, and the first variant ended at 9. So the last unit and the last coupon use were each sold once. The number of runs was not recorded.
+- Mentor: against a fake API (the real Zod schemas, data in memory), to test the script itself: it passes when the guard works, and fails when the API oversells, refuses for another reason, or answers `500`.
+- Not done: the experiment above.
+
+**Impact on other tasks**
+- **P5-T05:** the test orders took real stock, so cancelling one is correct. Once the delete guard is extended, the test product cannot be deleted while those orders are `pending`.
+- **P7-T05 (seed):** the script needs an active product with its initial stock, and a shipping zone with `cairo`.
+
 ## Open (the learner decides during `/plan-task`)
 - Nothing open now.
 - Subfolders inside `catalog` (promised for the end of Phase 3, P3-T04): it now has 26 files. The mentor suggests staying flat, since the file prefix already gives every file one obvious home.
