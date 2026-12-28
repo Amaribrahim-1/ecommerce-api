@@ -6,7 +6,7 @@ import { takeOrderedStock } from '../catalog/stockAdjustment.service.js';
 import { priceCart } from '../checkout/pricing.service.js';
 import { countCouponUse } from '../coupons/coupon.service.js';
 import { findAddressOrThrow } from '../users/address.service.js';
-import { ORDER_STATUSES } from './order.constants.js';
+import { ORDER_STATUS_LABELS, ORDER_STATUSES } from './order.constants.js';
 import { Order } from './order.model.js';
 import { createOrderNumber } from './orderNumber.service.js';
 
@@ -94,4 +94,41 @@ export const placeOrder = async (user, data) => {
 
     return order;
   });
+};
+
+// One row of the orders list: enough to recognise the order and see where it is.
+// The rest is for the order's own page.
+// A new plain object, not a field added to the document: statusLabel is not in
+// the schema, so Mongoose would leave it out of the JSON.
+const toOrderSummary = (order) => ({
+  _id: order._id,
+  orderNumber: order.orderNumber,
+  createdAt: order.createdAt,
+  status: order.status,
+  statusLabel: ORDER_STATUS_LABELS[order.status],
+  // An order always has at least one item (order.model.js).
+  firstItemTitle: order.items[0].title,
+  // Different products, not units: 2 pairs of one shoe count as 1.
+  itemCount: order.items.length,
+  total: order.total,
+});
+
+// GET /users/me/orders: one page of the customer's own orders, newest first,
+// plus the total for the same filter. userId is always in the filter, so nobody
+// else's order can come back. Returns data only; the controller builds "meta".
+export const listMyOrders = async (userId, { status, page, limit }) => {
+  const skip = (page - 1) * limit;
+
+  // status is added only when it was sent. { status: undefined } would reach
+  // MongoDB as null, and no order has that, so the list would be empty.
+  const filter = { userId };
+  if (status !== undefined) filter.status = status;
+
+  // _id breaks ties, so no order repeats or goes missing between pages.
+  const [orders, total] = await Promise.all([
+    Order.find(filter).sort({ createdAt: -1, _id: -1 }).skip(skip).limit(limit),
+    Order.countDocuments(filter),
+  ]);
+
+  return { orders: orders.map(toOrderSummary), total };
 };

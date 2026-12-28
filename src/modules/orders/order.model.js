@@ -264,4 +264,12 @@ const orderSchema = new mongoose.Schema(
   },
 );
 
+// GET /users/me/orders: the orders of one customer, newest first. userId comes
+// first because the query asks for one exact value of it; the rest is exactly
+// the list's sort (-createdAt -_id), so MongoDB reads the orders already sorted
+// (MongoDB Manual, "Use Indexes to Sort Query Results").
+// status is not in it: one customer has few orders, so checking the status of
+// each one is cheap.
+orderSchema.index({ userId: 1, createdAt: -1, _id: -1 });
+
 export const Order = mongoose.model('Order', orderSchema);

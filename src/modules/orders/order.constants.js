@@ -12,6 +12,18 @@ export const ORDER_STATUSES = Object.freeze({
   CANCELLED: 'cancelled',
 });
 
+// What people read instead of the code, sent next to it as statusLabel. Display
+// text only: the code is what is stored and compared. One map, so the customer
+// and the staff read the same words.
+export const ORDER_STATUS_LABELS = Object.freeze({
+  [ORDER_STATUSES.PENDING]: 'Awaiting confirmation',
+  [ORDER_STATUSES.ACCEPTED]: 'Confirmed',
+  [ORDER_STATUSES.PACKING]: 'Being prepared',
+  [ORDER_STATUSES.SHIPPED]: 'Out for delivery',
+  [ORDER_STATUSES.DELIVERED]: 'Delivered',
+  [ORDER_STATUSES.CANCELLED]: 'Cancelled',
+});
+
 // The money, separate from the journey: a delivered order may still be unpaid.
 export const PAYMENT_STATUSES = Object.freeze({
   PENDING: 'pending', // cash not collected yet

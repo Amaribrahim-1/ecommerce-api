@@ -1,5 +1,6 @@
+import { buildPaginationMeta } from '../../common/http/buildPaginationMeta.js';
 import { sendSuccess } from '../../common/http/sendSuccess.js';
-import { placeOrder } from './order.service.js';
+import { listMyOrders, placeOrder } from './order.service.js';
 
 // HTTP in and out only. The rules live in order.service.js.
 
@@ -8,4 +9,16 @@ import { placeOrder } from './order.service.js';
 export const placeOrderController = async (req, res) => {
   const order = await placeOrder(req.currentUser, req.validated.body);
   sendSuccess(res, 201, { order });
+};
+
+// GET /users/me/orders. The id comes from the verified token, never from the
+// request, so a customer can only ask for their own orders.
+export const listMyOrdersController = async (req, res) => {
+  const { orders, total } = await listMyOrders(
+    req.currentUser._id,
+    req.validated.query,
+  );
+  const meta = buildPaginationMeta({ ...req.validated.query, total });
+
+  sendSuccess(res, 200, { orders }, meta);
 };

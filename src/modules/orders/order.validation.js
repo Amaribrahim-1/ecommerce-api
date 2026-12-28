@@ -1,8 +1,9 @@
 import { z } from 'zod';
 import { objectIdSchema } from '../../common/validators/objectIdSchema.js';
 import { optionalText } from '../../common/validators/optionalText.js';
+import { paginationSchema } from '../../common/validators/paginationSchema.js';
 import { COUPON_CODE_MAX } from '../coupons/coupon.constants.js';
-import { PAYMENT_METHODS } from './order.constants.js';
+import { ORDER_STATUSES, PAYMENT_METHODS } from './order.constants.js';
 
 // POST /orders. The customer chooses where it goes, the coupon and how to pay.
 // Unknown keys (total, status, paymentStatus, userId, items, ...) are stripped
@@ -27,4 +28,16 @@ export const placeOrderSchema = z.object({
         ? 'Payment method is required'
         : `Payment method must be one of: ${Object.values(PAYMENT_METHODS).join(', ')}`,
   }),
+});
+
+// GET /users/me/orders. Without status the list holds every order of the
+// customer. A userId in the query is an unknown key, so it is stripped: whose
+// orders these are comes from the token only.
+export const listMyOrdersQuerySchema = z.object({
+  ...paginationSchema.shape,
+  status: z
+    .enum(ORDER_STATUSES, {
+      error: `status must be one of: ${Object.values(ORDER_STATUSES).join(', ')}`,
+    })
+    .optional(),
 });
