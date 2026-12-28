@@ -176,6 +176,23 @@ export const countCouponUse = async (couponId, { session }) => {
   }
 };
 
+// Gives back the use that a cancelled order had taken: the reverse of
+// countCouponUse. A stopped or expired coupon gets it back too, so usedCount is
+// always the number of orders that kept the discount.
+// usedCount > 0 is in the filter because the schema's min: 0 does not check
+// $inc (Mongoose docs, "Update Validators Only Run For Some Operations"). A
+// negative count would allow more uses than usageLimit.
+// No match is not an error here, unlike in countCouponUse: it means the count
+// was already wrong, and that must not stop the customer from cancelling.
+// session is required: the use and the order change together or not at all.
+export const releaseCouponUse = async (couponId, { session }) => {
+  await Coupon.updateOne(
+    { _id: couponId, usedCount: { $gt: 0 } },
+    { $inc: { usedCount: -1 } },
+    { session },
+  );
+};
+
 // Makes two values safe to compare with !==. Two Date objects with the same
 // time are never ===, so a date becomes a number; a missing limit and null
 // both mean "no limit".
