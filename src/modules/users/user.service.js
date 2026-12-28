@@ -3,6 +3,7 @@
 // never from the client) and turns the result into a response.
 import { ROLES, STAFF_ROLES } from '../../common/constants/roles.js';
 import { AppError } from '../../common/errors/AppError.js';
+import { escapeRegex } from '../../common/utils/escapeRegex.js';
 import { recordAudit } from '../audit/auditLog.service.js';
 import {
   AUDIT_ACTIONS,
@@ -32,12 +33,6 @@ export const createStaffUser = async (staffData) => {
   // error (11000) becomes 409 in the global error handler.
   return User.create({ name, email, phone, passwordHash, role });
 };
-
-// Puts a backslash before every character that has a meaning in a regex, so
-// the search text is matched literally. Without it, "." would match any
-// character, ".*" would return every user (regex injection), and a pattern
-// such as "(a+)+$" could make the database work for a very long time (ReDoS).
-const escapeRegex = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 // One page of users plus the total that matches the same filter.
 // Returns data only; the controller builds the HTTP "meta" from it.
