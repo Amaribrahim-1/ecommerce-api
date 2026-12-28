@@ -3,6 +3,7 @@ import { sendSuccess } from '../../common/http/sendSuccess.js';
 import {
   cancelMyOrder,
   getMyOrder,
+  getOrder,
   listMyOrders,
   listOrders,
   placeOrder,
@@ -55,4 +56,10 @@ export const listOrdersController = async (req, res) => {
   const meta = buildPaginationMeta({ ...req.validated.query, total });
 
   sendSuccess(res, 200, { orders }, meta);
+};
+
+// GET /admin/orders/:id
+export const getOrderController = async (req, res) => {
+  const order = await getOrder(req.validated.params.id);
+  sendSuccess(res, 200, { order });
 };

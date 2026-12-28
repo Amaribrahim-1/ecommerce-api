@@ -19,14 +19,24 @@ import { findUserIdByEmail } from '../users/user.service.js';
 import {
   CANCELLABLE_STATUSES,
   CUSTOMER_CANCELLABLE_STATUSES,
+  NEXT_ORDER_STATUS,
   ORDER_QUEUE_SORTS,
   ORDER_STATUS_LABELS,
   ORDER_STATUSES,
+  PAYMENT_METHODS,
   PAYMENT_STATUS_LABELS,
   PAYMENT_STATUSES,
 } from './order.constants.js';
 import { Order } from './order.model.js';
 import { createOrderNumber } from './orderNumber.service.js';
+
+// One step of the journey, without the id of who did it.
+const toHistoryEntry = (entry) => ({
+  status: entry.status,
+  statusLabel: ORDER_STATUS_LABELS[entry.status],
+  at: entry.at,
+  byRole: entry.byRole,
+});
 
 // One whole order as its customer sees it. Every customer endpoint that returns
 // an order uses it, so the order always has one shape.
@@ -41,12 +51,7 @@ const toCustomerOrder = (order) => ({
   createdAt: order.createdAt,
   status: order.status,
   statusLabel: ORDER_STATUS_LABELS[order.status],
-  statusHistory: order.statusHistory.map((entry) => ({
-    status: entry.status,
-    statusLabel: ORDER_STATUS_LABELS[entry.status],
-    at: entry.at,
-    byRole: entry.byRole,
-  })),
+  statusHistory: order.statusHistory.map(toHistoryEntry),
   paymentMethod: order.paymentMethod,
   paymentStatus: order.paymentStatus,
   paymentStatusLabel: PAYMENT_STATUS_LABELS[order.paymentStatus],
@@ -386,6 +391,65 @@ export const listOrders = async (query) => {
   ]);
 
   return { orders: orders.map(toStaffOrderSummary), total };
+};
+
+// What staff can do with this order now, as the state it would move to: the next
+// status, 'paid' or 'cancelled'. The client shows a button for each one, so the
+// rules stay here and the client needs no copy of them.
+// pending -> ['accepted', 'cancelled'], delivered and unpaid -> ['paid'],
+// cancelled -> [].
+// Only advice for the screen, never the guard: the order can change after it was
+// read, so every action checks again inside its own update (P6-T02 to P6-T04).
+const getAllowedActions = (order) => {
+  const actions = [];
+
+  const nextStatus = NEXT_ORDER_STATUS[order.status];
+  if (nextStatus) actions.push(nextStatus);
+
+  // Cash is confirmed only after the parcel was handed over.
+  const isCashToConfirm =
+    order.status === ORDER_STATUSES.DELIVERED &&
+    order.paymentMethod === PAYMENT_METHODS.COD &&
+    order.paymentStatus === PAYMENT_STATUSES.PENDING;
+  if (isCashToConfirm) actions.push(PAYMENT_STATUSES.PAID);
+
+  if (CANCELLABLE_STATUSES.includes(order.status)) {
+    actions.push(ORDER_STATUSES.CANCELLED);
+  }
+
+  return actions;
+};
+
+// One whole order as staff see it: everything the customer sees, plus who the
+// customer is, which staff member did each step, and what can be done now.
+// Built on toCustomerOrder, so a field added there shows here too.
+// order.userId must be populated, as in toStaffOrderSummary.
+const toStaffOrder = (order) => ({
+  ...toCustomerOrder(order),
+  customer: order.userId && {
+    _id: order.userId._id,
+    name: order.userId.name,
+    email: order.userId.email,
+    phone: order.userId.phone,
+  },
+  // These two replace the customer's versions, which hide the staff ids.
+  statusHistory: order.statusHistory.map((entry) => ({
+    ...toHistoryEntry(entry),
+    by: entry.by,
+  })),
+  cancellation: order.cancellation,
+  allowedActions: getAllowedActions(order),
+});
+
+// GET /admin/orders/:id. Any customer's order, so the id alone finds it.
+export const getOrder = async (orderId) => {
+  const order = await Order.findById(orderId).populate({
+    path: 'userId',
+    select: 'name email phone',
+  });
+  if (!order) throw new AppError('Order not found', 404);
+
+  return toStaffOrder(order);
 };
 
 // Is one of these variants in an order that can still be cancelled? Asked by

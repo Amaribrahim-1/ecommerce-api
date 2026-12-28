@@ -26,6 +26,16 @@ export const CANCELLABLE_STATUSES = Object.freeze([
   ORDER_STATUSES.PACKING,
 ]);
 
+// The one step forward from each status. delivered and cancelled are final, so
+// they are not here. Cancelling is not here either: it is CANCELLABLE_STATUSES.
+// The same moves as the transition table in docs/design/order-state-machine.md.
+export const NEXT_ORDER_STATUS = Object.freeze({
+  [ORDER_STATUSES.PENDING]: ORDER_STATUSES.ACCEPTED,
+  [ORDER_STATUSES.ACCEPTED]: ORDER_STATUSES.PACKING,
+  [ORDER_STATUSES.PACKING]: ORDER_STATUSES.SHIPPED,
+  [ORDER_STATUSES.SHIPPED]: ORDER_STATUSES.DELIVERED,
+});
+
 // Longest reason for a cancellation. A practical limit, the same as
 // AUDIT_NOTE_MAX.
 export const ORDER_CANCEL_REASON_MAX = 500;

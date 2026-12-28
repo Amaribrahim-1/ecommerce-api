@@ -1,8 +1,12 @@
 import { Router } from 'express';
 import { ROLES } from '../../common/constants/roles.js';
 import { validation } from '../../common/middlewares/validation.js';
+import { idParamsSchema } from '../../common/validators/objectIdSchema.js';
 import { authenticate, authorize } from '../auth/auth.middleware.js';
-import { listOrdersController } from './order.controller.js';
+import {
+  getOrderController,
+  listOrdersController,
+} from './order.controller.js';
 import { listOrdersQuerySchema } from './order.validation.js';
 
 // The orders of every customer, mounted at /api/v1/admin/orders. There is no
@@ -20,4 +24,10 @@ orderAdminRouter.get(
   '/',
   validation({ query: listOrdersQuerySchema }),
   listOrdersController,
+);
+
+orderAdminRouter.get(
+  '/:id',
+  validation({ params: idParamsSchema }),
+  getOrderController,
 );
