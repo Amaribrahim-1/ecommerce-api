@@ -323,3 +323,79 @@ The learner wrote `listMyOrders`; the mentor wrote the rest at their request and
 - P5-T05: find the order by `_id` and `userId` together again, and return it through `toCustomerOrder`.
 - P6-T01: staff get their own shape, with the same labels.
 - P6-T03: add `paidAt` to `toCustomerOrder`; `paymentConfirmedBy` stays out.
+
+## 2026-12-29 - P5-T05 Customer cancellation
+
+The learner wrote the delete guard (part 3) in small steps; the mentor wrote parts 1 and 2 at their request and explained them. Decisions: `docs/02-decisions.md`, "Customer cancellation (P5-T05)".
+
+**The whole task in one story**
+- Mona ordered two shoes with a coupon. The stock went from 10 to 8, and the coupon from 5 uses to 6. An hour later she changed her mind.
+- Cancelling is not only the word `cancelled`. It must **give back** what the order took: stock 10, coupon 5.
+- And it must give it back **once**, even if she presses the button twice.
+
+| | When the order is placed | When it is cancelled |
+|---|---|---|
+| Stock | `takeOrderedStock`: 10 to 8 | `returnOrderedStock`: 8 to 10 |
+| Coupon | `countCouponUse`: 5 to 6 | `releaseCouponUse`: 6 to 5 |
+
+**What `cancelOrder` does, step by step**
+1. "This order, **if** it is Mona's and **if** it is still `pending` or `accepted`: make it `cancelled`." One step in the database. This is the doorman.
+2. Nothing matched? `throw`, and nothing below runs.
+3. Gives the stock back, line by line, then the coupon use.
+4. Writes two audit entries: the order's status and the payment's status.
+5. Reads the order again, for the answer.
+
+**Why the last unit needs a guard on delete**
+- One shoe is left and Mona buys it: stock 0, order `pending`. A staff member sees 0 and deletes the product. Mona cancels, and the shoe has nowhere to go back to.
+- 0 does not always mean "sold for good". So before deleting we ask: is it in an order that can still be cancelled?
+
+**Questions the learner asked**
+
+| Question | Answer |
+|---|---|
+| What is the last `findById` in `cancelOrder` for? It is already cancelled, and the log is written | Right, it has nothing to do with either. `oldOrder` is a photo taken **before** the change, and it still says `pending`. Mona's page needs the new one, so we take a second photo |
+| What does `exists` return? | `{ _id }` if it found one, `null` if not. Not `true` / `false` |
+| Why only the `_id`? We gave it the conditions of an order | The conditions say **what to look for**; the function says **what to bring back**. `find` brings all of them, `findOne` one, `countDocuments` a number, `exists` only "yes, this one" |
+
+**Mistakes in the first `hasCancellableOrder`, and what each one teaches**
+
+| Mistake | What would happen | Remember |
+|---|---|---|
+| No `return` | The answer is always `undefined`, so every delete passes | A function with `{ }` gives back nothing unless you write `return` |
+| `find` for a yes or no question | `[]` is **truthy** in JavaScript, so every delete is refused, even without orders | "Is there one?" is `exists` |
+| `'items.$.variantId'` in a filter | The path is wrong. `$` marks the matched line in an **update** | To search: `'items.variantId'`, "in any line" |
+| `$in: { variantIds }` | `CastError`: this is an object with an array inside | `$in` takes the array itself |
+| `{ session }` as the second argument of `find` | Mongoose takes it as a list of fields; the read runs outside the transaction, **with no error** | `.session(session)` after the call |
+
+- Done well: the two conditions in one filter, sending only the ids, and in `deleteProduct` the right place, `await` and `throw` on the first try.
+
+**Two traps**
+- An update that matches nothing is not an error. It returns `null` quietly, so we must throw.
+- `min: 0` in the schema does not protect a number changed with `$inc`. The condition must be in the filter.
+
+**How it is built, file by file**
+1. `auditLog.constants.js`: `order_cancelled`, two order actions, the `Order` type.
+2. `stockAdjustment.service.js`: `returnOrderedStock`. `coupon.service.js`: `releaseCouponUse`.
+3. `order.constants.js`: who may cancel from where. `order.validation.js`: `cancelMyOrderSchema`.
+4. `order.service.js`: `cancelOrder` (shared), `cancelMyOrder` (the customer's rules), `explainRefusedCancel` (`404` or `409`), `hasCancellableOrder`.
+5. `order.controller.js`, `order.me.routes.js`.
+6. `product.service.js`: the new check in `deleteProduct`.
+
+**Review (`/review-task`, 2026-12-29): "Ready"**
+- No bug found. Parts 1 and 2 are the mentor's own code, so the Postman checks matter more than usual.
+- Fixed: a comment said that without the `throw` the stock would come back twice. It would not: the next line would fail on `null`, and Mona would get a `500` instead of the reason.
+
+**Verification**
+- Learner, in Postman: parts 1 and 2 ("all fine", no cases listed).
+- Mentor: ESLint and Prettier clean; 39 cases over HTTP on in-memory data only, **not** on Atlas.
+- Learner still to confirm: the delete guard (`pending` and `packing` -> `409`, after the cancel -> `409` for the stock, `shipped` -> deleted).
+
+**Concepts learned**
+- Conditional update on a status; idempotency (the second cancel changes nothing); a shared service with the rules passed in; truthy and falsy; filter or function: what to look for, what to bring back.
+
+**To study next:** "Query an Array of Embedded Documents" (MongoDB Manual). Then write `releaseCouponUse` again without looking.
+
+**Impact on other tasks**
+- P6-T04: staff cancel through the same `cancelOrder`, from `packing` too, with a required reason.
+- P6-T02: every status change uses the same "change it **if** it is still X".
+- P7-T01: the email goes out after the transaction, not inside it.

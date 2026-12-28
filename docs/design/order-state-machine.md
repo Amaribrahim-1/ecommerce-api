@@ -77,6 +77,8 @@ All in **one transaction**, and the status update is the **first** step (it deci
 4. If the order has a coupon: `usedCount - 1` on `coupon.couponId`.
 5. Audit `order.status_changed` and `order.payment_status_changed`.
 
+As built in P5-T05 (`cancelOrder` in `order.service.js`): steps 1 and 2 are one update of the same document. A variant that no longer exists is skipped, and `usedCount` never goes below 0; neither stops the cancellation. A product cannot be deleted while an order in `pending`, `accepted` or `packing` holds one of its variants.
+
 If step 1 matches nothing, the transaction is aborted and **nothing** in steps 2 to 5 runs. This is what stops a double-click "cancel" from restoring the stock twice.
 
 **Careful: "matches nothing" is not an error by itself.** A conditional update that matches no document just returns `null` (or `matchedCount: 0`); MongoDB does not abort anything on its own. The service must check the result and **throw** (`404` or `409`, see "Order of checks"). Throwing inside `connection.transaction()` / `session.withTransaction()` is what aborts the transaction (Mongoose docs, Transactions; `Connection.prototype.transaction()`, Mongoose 8.x). If the code forgets to throw, steps 2 to 5 run anyway and the stock is restored for an order that was never cancelled.

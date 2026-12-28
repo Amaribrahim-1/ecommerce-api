@@ -260,7 +260,7 @@ scripts/                     seed and other scripts, outside src
 - **`sendError` lives next to `sendSuccess`** (`common/http/`): both define the response shape, so a shape change touches one folder. `globalErrorHandler` imports `sendError` from there.
 - **Auth middleware lives in the auth module**, not in `common`: it depends on User and JWT.
 - **Naming:** file inside a module `<entity>.<layer>.js` (entity singular); module folder plural; file in `common` camelCase named after its export; file holding a class PascalCase (`AppError.js`); Model PascalCase singular; function camelCase starting with a verb; constant UPPER_SNAKE.
-- **Boundaries (community convention):** a module imports another module's **service or model only**, never its controller or routes. Dependencies go one way (`auth` depends on `users`, not the reverse). No `index.js` per module for now (easy to create circular imports).
+- **Boundaries (community convention):** a module imports another module's **service or model only**, never its controller or routes. Dependencies go one way (`auth` depends on `users`, not the reverse); one accepted exception, `catalog -> orders`, is explained in P5-T05. No `index.js` per module for now (easy to create circular imports).
 - **Docs layout:** core reading stays flat and numbered at the top of `docs/` (`00-project-brief.md`, `01-scope.md`, `02-decisions.md`); grouped material lives in folders: `tasks/`, `design/`, `source/` and `learning-log/` (one file per phase, named like the matching task file, for example `learning-log/phase-2-auth-and-users.md`).
 - **Admin endpoints (decided in P2-T05):** a second routes file inside the owning module, `<entity>.admin.routes.js` (first one: `users/user.admin.routes.js`, mounted at `/admin/users`). No `admin` module: "admin" is who may call an endpoint (`authorize`), not a business area, and an admin module would grow into a god module touching every model. Only the routes are split; controller, service and validation files stay shared per entity. Later phases follow the same pattern (for example `catalog/product.admin.routes.js`).
 - **User field schemas live in `users/user.validation.js`** (moved from `auth` in P2-T05): name, email, phone and password rules belong to the User entity. `auth.validation.js` and `scripts/seed-admin.js` import them, so the dependency stays `auth -> users`.
@@ -556,7 +556,7 @@ Agreed with the learner (the mentor's suggestions, accepted). The learner wrote 
 
 **Revisit in later tasks**
 - **P4 (cart):** a cart line may point to a deleted variant; the cart treats it as unavailable.
-- **P5 (orders):** cancelling an order puts stock back on its variants, so the delete guard must also refuse while an order that can still be cancelled (`pending`, `accepted`, `packing`) holds one of these variants.
+- **P5 (orders):** cancelling an order puts stock back on its variants, so the delete guard must also refuse while an order that can still be cancelled (`pending`, `accepted`, `packing`) holds one of these variants. Done in P5-T05.
 
 ### Variant management (P3-T04)
 Agreed with the learner (the mentor's suggestions, all seven accepted). The learner wrote the first `createVariant`, the create controller and route, and moved the variant schema; at the learner's request the mentor finished `createVariant`, wrote part 2 (`updateVariant`, its schema, controller and route), the shared validators, the `address` refactor, the comments and this section. Sources through Context7: Mongoose docs (`api/model.html` `Model.create()` (array form for options), `Model.findOneAndUpdate()` (`returnDocument` default `'before'`, `session` option); `tutorials/findoneandupdate.html` (`new`/`returnOriginal` deprecated in favour of `returnDocument`); `validation.html` "Update Validators"), MongoDB Manual ("Production Considerations": "In-progress Transactions and Write Conflicts", "In-progress Transactions and Stale Reads"; "Unique Indexes and Schema Validation": the duplicate key lists every key of a compound index, missing ones as `null`), Express docs (`Router()` `mergeParams`, default `false`), Node.js docs ("ECMAScript modules", "Mandatory file extensions").
@@ -990,7 +990,7 @@ The learner asked the mentor to write the whole task, so these are the mentor's 
 - One conditional `$inc` per line (`stock: { $gte: quantity }`), one after the other. It answers `{ isTaken, availableQuantity }`, and `placeOrder` throws when `isTaken` is false; that throw undoes the lines already taken.
 - **The order is created first**, because the stock entries need its id. The order of the writes does not change the result.
 - One `variant.stock_adjusted` entry per line, inside the transaction: reason `order_placed`, `meta: { change, orderId }`, the customer as actor. The log is the stock ledger, so a change without its entry must not exist.
-- **`MANUAL_STOCK_REASONS`** (what a request body may send) is now separate from `STOCK_REASONS` (everything the log may hold). Staff sending `order_placed` get `400`. `order_cancelled` comes with P5-T05.
+- **`MANUAL_STOCK_REASONS`** (what a request body may send) is now separate from `STOCK_REASONS` (everything the log may hold). Staff sending `order_placed` get `400`; `order_cancelled` (P5-T05) too.
 
 **Coupon: `countCouponUse` in `coupon.service.js`**
 - One conditional `$inc`: `usedCount < usageLimit` (`$expr`, two fields of one document), or no limit at all (`usageLimit: null` also matches a missing field).
@@ -1074,6 +1074,48 @@ All proposals were accepted by the learner. The learner wrote `listMyOrders`; at
 - **P6-T02:** if staff write a `note` on a status, decide whether the customer sees it.
 - **P6-T03:** add `paidAt` to `toCustomerOrder`, and leave `paymentConfirmedBy` out.
 - **Web frontend:** its orders list expects whole orders (`items`); it must read `firstItemTitle` and `itemCount` before P5-T05 switches that page to the real API.
+
+### Customer cancellation (P5-T05)
+All seven proposals were accepted by the learner. The learner wrote `CANCELLABLE_STATUSES`, `hasCancellableOrder` and its call in `deleteProduct`; at their request the mentor wrote the rest. Design: `docs/design/order-state-machine.md`, "Cancellation side effects". Sources through Context7: MongoDB Manual ("In-progress Transactions and Write Conflicts"; "In-progress Transactions and Stale Reads"; `$inc`; "Query an Array of Embedded Documents"), Mongoose docs ("Transactions"; "Note About Parallelism in Transactions"; "How to Use `findOneAndUpdate()`"; "Update Validators Only Run For Some Operations"; "Migrating to 6", `Model.exists()`). The pages are the current docs; 9.12.3 is installed.
+
+**Endpoint: `POST /api/v1/users/me/orders/:id/cancel` (customer only)**
+- Body: optional `reason`; no body at all is fine. Answer: `200 { order }`, the shape of `toCustomerOrder`.
+- An action, not `PATCH { status }`: the client asks to cancel, and the server decides what changes.
+- Not found or not theirs -> `404`. Any other status, `cancelled` included -> `409` with the current label in the message.
+
+**One update decides, inside one transaction** (`cancelOrder`)
+- The filter holds the order, its owner and the allowed statuses; the same update sets `cancelled`, `voided` and `cancellation`, and adds the history entry. Everything after it runs only if it matched, so the stock comes back once.
+- **`returnDocument: 'before'`.** The audit log needs the old status, and two are allowed. The order is read again at the end, only for the answer. Rejected: reading first and updating after (the `if` in JavaScript starts to look like the guard); `'after'` plus the last but one history entry (wrong for an order whose status was edited by hand).
+- Two audit entries, one for each state machine. The reason is only on the order: the `reason` of the audit log is for stock.
+
+**One shared service, a small function for each kind of actor**
+- `cancelOrder(actor, orderFilter, { allowedStatuses, reason })` knows nothing about roles. `cancelMyOrder` gives it the customer's rules.
+- Rejected: an `if` on the role inside the shared code (every new role touches the riskiest function); one copy for each actor (they would drift apart).
+
+**The reason is free text, at most 500 characters.** Nothing counts reasons, so a fixed list would only add an "other".
+
+**What comes back**
+- **Stock:** `returnOrderedStock`, one `$inc` and one ledger entry (`order_cancelled`, `meta: { change, orderId }`) for each line. Hidden products get their units back too: they are still on the shelf.
+- **A variant that no longer exists is skipped**, and the cancellation goes on: the customer did nothing wrong, and there is no stock to add to. Rejected: refusing (the order could never be cancelled).
+- **Coupon:** `releaseCouponUse`, `$inc: -1` only while `usedCount > 0`, because `min: 0` in the schema does not check `$inc`. No match is not an error. Stopped and expired coupons get the use back too.
+
+**A product in a cancellable order cannot be deleted**
+- Stock 0 may mean "the last unit is in an order", not "sold for good". `deleteProduct` asks `hasCancellableOrder(variantIds)` after the stock check, in its own transaction -> `409`.
+- Three statuses, not the customer's two: staff will also cancel from `packing` (P6-T04).
+- A cancellation at the same moment is safe: both write the same variant, so one gets a write conflict and runs again.
+- **`catalog` now imports from `orders`, against the one-way rule.** Accepted for this one question: only `orders` knows what "can still be cancelled" means, and `catalog` gets a yes or no. No two files import each other, as long as nothing in the chain of `order.service.js` imports `product.service.js`. Rejected: `catalog` reading the `Order` model (it would know its statuses and shape); a `reserved` number on the variant (one more number to keep right on every order, cancellation and shipment).
+- **No index on `items.variantId`:** a delete is rare, and the index would cost a write for every line of every order.
+
+**Verification**
+- Learner, in Postman: parts 1 (cancel) and 2 (stock and coupon), no cases listed. Part 3 (the delete guard) is still to be confirmed.
+- Mentor: 39 cases over HTTP through the real app, on in-memory data with a simulated rollback and a simulated conflict. **Not run against Atlas.**
+
+**Impact on other tasks**
+- **P6-T04:** add a small function next to `cancelMyOrder`, with `{ _id }` and `CANCELLABLE_STATUSES`; the reason is required there. Return the staff shape (P6-T01), not `toCustomerOrder`.
+- **P6-T02:** use the same pattern and `ORDER_STATUS_CHANGED`. Moving an order to `packing` and a customer's cancel can meet: whoever writes first wins.
+- **P6-T01:** its `status` index will help the delete guard as well.
+- **P7-T01 (emails):** send after `cancelOrder` returns, never inside: the transaction may run twice.
+- **P7-T02 (report):** leave out `cancelled` orders; `voided` is not money owed.
 
 ## Open (the learner decides during `/plan-task`)
 - Nothing open now.

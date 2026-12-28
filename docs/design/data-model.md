@@ -41,13 +41,13 @@ Append-only record of who changed what and when.
 |---|---|---|
 | actorId | ObjectId (ref User) | required |
 | actorRole | String | role at the time of the action (it can change later) |
-| action | String enum | `<entity>.<what happened>`. Built in P2-T10: `user.role_changed`, `user.status_changed`; P3-T02: `product.created`; P3-T03: `product.deleted`; P3-T04: `variant.created`, `variant.price_changed`; P3-T05: `variant.stock_adjusted`; P4-T01: `shipping_zone.created`, `shipping_zone.fee_changed`, `shipping_zone.deleted`; P4-T04: `coupon.created`, `coupon.changed`. Planned (each added by its task): `order.status_changed`, `order.payment_status_changed` |
-| entityType | String enum | the model name: `User` (P2-T10), `Product` (P3-T02), `Variant` (P3-T04), `ShippingZone` (P4-T01), `Coupon` (P4-T04); later `Order` |
+| action | String enum | `<entity>.<what happened>`. Built in P2-T10: `user.role_changed`, `user.status_changed`; P3-T02: `product.created`; P3-T03: `product.deleted`; P3-T04: `variant.created`, `variant.price_changed`; P3-T05: `variant.stock_adjusted`; P4-T01: `shipping_zone.created`, `shipping_zone.fee_changed`, `shipping_zone.deleted`; P4-T04: `coupon.created`, `coupon.changed`; P5-T05: `order.status_changed`, `order.payment_status_changed` |
+| entityType | String enum | the model name: `User` (P2-T10), `Product` (P3-T02), `Variant` (P3-T04), `ShippingZone` (P4-T01), `Coupon` (P4-T04), `Order` (P5-T05) |
 | entityId | ObjectId | required |
 | before, after | Mixed | old and new values (only the changed fields) |
-| reason | String enum | `STOCK_REASONS` (P3-T05): `initial_stock`, `restock`, `damaged`, `lost`, `correction` (staff may send these: `MANUAL_STOCK_REASONS`), `order_placed` (P5-T02) and, with P5-T05, `order_cancelled` (written by order code only). Required when `action` is `variant.stock_adjusted`, absent otherwise |
+| reason | String enum | `STOCK_REASONS` (P3-T05): `initial_stock`, `restock`, `damaged`, `lost`, `correction` (staff may send these: `MANUAL_STOCK_REASONS`), `order_placed` (P5-T02) and `order_cancelled` (P5-T05) (written by order code only). Required when `action` is `variant.stock_adjusted`, absent otherwise |
 | note | String | optional free text from staff, at most 500 (`AUDIT_NOTE_MAX`), added in P3-T05 |
-| meta | Mixed | small extra context, for example `{ change: -2 }`; later `{ change, orderId }` for stock changes caused by an order (added in P3-T05) |
+| meta | Mixed | small extra context, for example `{ change: -2 }` (P3-T05), or `{ change, orderId }` for a stock change caused by an order (P5-T02) |
 | createdAt | Date | automatic; no `updatedAt` (an entry is never updated) |
 
 Every field is `immutable`, and there is no `__v` (`versionKey: false`).
@@ -137,7 +137,7 @@ A governorate in no active zone means no delivery there. Orders and quotes match
 
 A coupon works while `isActive` and `startsAt <= now < expiresAt`; "expired" is calculated, never stored. After the first use, `value`, `maxDiscount`, `minSubtotal` and `startsAt` are locked. Coupons are never deleted, only stopped (`isActive: false`).
 
-Usage counting: the quote only **reads** `usedCount < usageLimit` (a friendly check). The guarantee is one conditional atomic update when the order is created (filter: `usedCount < usageLimit` or no `usageLimit` at all; update: `$inc usedCount`; active and the dates are checked just before, in the same transaction, P5-T02). Cancelling the order does `$inc -1` in the cancellation transaction. The order stores a **snapshot** of the coupon (see Order).
+Usage counting: the quote only **reads** `usedCount < usageLimit` (a friendly check). The guarantee is one conditional atomic update when the order is created (filter: `usedCount < usageLimit` or no `usageLimit` at all; update: `$inc usedCount`; active and the dates are checked just before, in the same transaction, P5-T02). Cancelling the order does `$inc -1` in the cancellation transaction, only while `usedCount > 0` (P5-T05). The order stores a **snapshot** of the coupon (see Order).
 
 ## Cart (collection `carts`)
 | Field | Type | Rules |
@@ -168,13 +168,13 @@ An order is a closed financial event: it must explain itself years later, even i
 | paidAt, paymentConfirmedBy | Date, ObjectId | set when COD payment is confirmed |
 | statusHistory | [{ status, at, by, byRole, note }] | embedded, append-only, bounded by the state machine; `by` refs User, `byRole` is a snapshot (customer or staff) |
 | shipment | object | `{ carrier, trackingNote, shippedAt, deliveredAt }` (no separate Shipment entity) |
-| cancellation | object | `{ cancelledAt, cancelledBy, cancelledByRole, reason }` |
+| cancellation | object | `{ cancelledAt, cancelledBy, cancelledByRole, reason }`, absent until then; `reason` is optional for the customer, at most 500 characters (`ORDER_CANCEL_REASON_MAX`, checked by Zod) |
 | createdAt, updatedAt | Date | automatic |
 
 ### OrderItem (embedded in Order)
 `productId` and `variantId` (references: trace and restock), `sku`, `title`, `size`, `color`, `unitPrice`, `quantity`, `lineTotal` (snapshots).
 
-Indexes: `orderNumber` unique; `{ userId, createdAt: -1, _id: -1 }` (customer history, P5-T04); `{ status, createdAt: -1 }` (staff queue, added with P6-T01).
+Indexes: `orderNumber` unique; `{ userId, createdAt: -1, _id: -1 }` (customer history, P5-T04); `{ status, createdAt: -1 }` (staff queue, added with P6-T01). None on `items.variantId`: only the product delete guard searches by it, and that is rare (P5-T05).
 
 Why items, statusHistory and shipment are embedded: bounded, always read with the order, snapshots, and a status change plus its history entry is one write on one document (atomic). That allows a conditional update such as "set `accepted` only if the status is still `pending`", so two staff members cannot both win.
 
