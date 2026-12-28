@@ -6,6 +6,7 @@ import {
   AUDIT_ACTIONS,
   AUDIT_ENTITY_TYPES,
 } from '../audit/auditLog.constants.js';
+import { hasCancellableOrder } from '../orders/order.service.js';
 import { Category } from './category.model.js';
 import { PRODUCT_SEARCH_INDEX, PRODUCT_SORTS } from './product.constants.js';
 import { Product } from './product.model.js';
@@ -169,13 +170,13 @@ export const updateProduct = async (id, changes) => {
 // Refused (409) while any variant still has stock, so units never vanish
 // without an audit entry: bring the stock to 0 with an inventory adjustment
 // (P3-T05) first, or hide the product instead.
-// Orders are not affected: their items keep snapshots of title, SKU and price.
+// Refused (409) too while an order that can still be cancelled holds one of the
+// variants: stock 0 may only mean the last unit is in that order, and a
+// cancelled order puts its units back on the variant (P5-T05).
+// Other orders do not stop it: their items keep snapshots of title, SKU and
+// price.
 // A cart line may still point to a deleted variant; the cart shows it as
 // unavailable (P4-T03).
-// To revisit later (written in the decisions):
-// - P5: cancelling an order puts its stock back on the variant, so this guard
-//   must also refuse while an order that can still be cancelled holds one of
-//   these variants; otherwise the returned units have nowhere to go.
 // actor: req.currentUser, written to the audit log.
 export const deleteProduct = async (actor, id) => {
   // Everything (reads included) runs inside the transaction. If a stock
@@ -192,13 +193,24 @@ export const deleteProduct = async (actor, id) => {
     const product = await Product.findById(id).session(session);
     if (!product) throw new AppError('Product not found', 404);
 
-    // One read serves two jobs: the stock check and the audit entry below.
+    // One read serves three jobs: the two checks and the audit entry below.
     const variants = await Variant.find({ productId: product._id }).session(
       session,
     );
     if (variants.some((variant) => variant.stock > 0)) {
       throw new AppError(
         'Product still has stock; bring it to 0 with an inventory adjustment, or hide the product (isActive: false)',
+        409,
+      );
+    }
+
+    const isInCancellableOrder = await hasCancellableOrder(
+      variants.map((variant) => variant._id),
+      { session },
+    );
+    if (isInCancellableOrder) {
+      throw new AppError(
+        'Product is in an order that can still be cancelled; hide it instead (isActive: false)',
         409,
       );
     }

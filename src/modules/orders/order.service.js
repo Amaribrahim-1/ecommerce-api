@@ -15,6 +15,7 @@ import { priceCart } from '../checkout/pricing.service.js';
 import { countCouponUse, releaseCouponUse } from '../coupons/coupon.service.js';
 import { findAddressOrThrow } from '../users/address.service.js';
 import {
+  CANCELLABLE_STATUSES,
   CUSTOMER_CANCELLABLE_STATUSES,
   ORDER_STATUS_LABELS,
   ORDER_STATUSES,
@@ -314,4 +315,17 @@ export const cancelMyOrder = async (user, orderId, reason) => {
   );
 
   return toCustomerOrder(order);
+};
+
+// Is one of these variants in an order that can still be cancelled? Asked by
+// deleteProduct (catalog), so what "can still be cancelled" means stays here.
+// Use the answer in an if: exists() gives { _id } or null.
+// 'items.variantId' means "in any line of the order" (MongoDB Manual, "Query an
+// Array of Embedded Documents"). No index on it: deleting a product is rare.
+// session is required: the check and the delete are one transaction.
+export const hasCancellableOrder = async (variantIds, { session }) => {
+  return await Order.exists({
+    status: { $in: CANCELLABLE_STATUSES },
+    'items.variantId': { $in: variantIds },
+  }).session(session);
 };

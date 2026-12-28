@@ -18,6 +18,14 @@ export const CUSTOMER_CANCELLABLE_STATUSES = Object.freeze([
   ORDER_STATUSES.ACCEPTED,
 ]);
 
+// Every status an order can still be cancelled from, by anyone: staff may also
+// cancel while it is being prepared (P6-T04).
+export const CANCELLABLE_STATUSES = Object.freeze([
+  ORDER_STATUSES.PENDING,
+  ORDER_STATUSES.ACCEPTED,
+  ORDER_STATUSES.PACKING,
+]);
+
 // Longest reason for a cancellation. A practical limit, the same as
 // AUDIT_NOTE_MAX.
 export const ORDER_CANCEL_REASON_MAX = 500;
