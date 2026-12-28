@@ -175,3 +175,14 @@ export const getSeedAdminConfig = () => ({
   phone: process.env.SEED_ADMIN_PHONE,
   password: process.env.SEED_ADMIN_PASSWORD,
 });
+
+// Settings of scripts/check-race.js only (P5-T03). Not in the schema above for
+// the same reason as the seed: the running server never needs them. Returned
+// raw; the script checks them and names the missing keys.
+export const getRaceCheckConfig = () => ({
+  baseUrl: process.env.RACE_BASE_URL,
+  adminEmail: process.env.RACE_ADMIN_EMAIL,
+  adminPassword: process.env.RACE_ADMIN_PASSWORD,
+  customerPassword: process.env.RACE_CUSTOMER_PASSWORD,
+  productId: process.env.RACE_PRODUCT_ID,
+});
