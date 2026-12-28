@@ -47,11 +47,12 @@ export const MANUAL_STOCK_REASONS = Object.freeze({
 });
 
 // Every reason, with the ones only the order code writes. A request body must
-// never accept those: staff could write a sale that has no order. P5-T05 adds
-// order_cancelled.
+// never accept those: staff could write a sale, or a cancellation, that has no
+// order.
 export const STOCK_REASONS = Object.freeze({
   ...MANUAL_STOCK_REASONS,
   ORDER_PLACED: 'order_placed',
+  ORDER_CANCELLED: 'order_cancelled',
 });
 
 // Longest free-text note a staff member can attach to an entry. Shared by the

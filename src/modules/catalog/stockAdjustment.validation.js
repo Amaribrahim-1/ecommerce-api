@@ -18,8 +18,8 @@ export const stockAdjustmentParamsSchema = z.object({
 //   number type). 0 changes nothing, so it is a client mistake, not a no-op.
 //   JSON has no "+20" (RFC 8259, section 6): express.json() refuses such a
 //   body before it reaches this schema.
-// - reason: one of the manual stock reasons. order_placed is refused: only an
-//   order writes it.
+// - reason: one of the manual stock reasons. order_placed and order_cancelled
+//   are refused: only an order writes them.
 // - note: optional free text; "" is not stored.
 // - initial_stock brings the first units in, so its change must be positive.
 //   A rule between two fields, so it is a .refine on the whole object, with

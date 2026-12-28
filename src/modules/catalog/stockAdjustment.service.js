@@ -8,10 +8,10 @@ import {
 } from '../audit/auditLog.constants.js';
 import { Variant } from './variant.model.js';
 
-// Writes the ledger entry of one stock change, for adjustStock and
-// takeOrderedStock. variant is the document after an atomic $inc, so nothing
-// else changed the stock in between: before = after - change, exactly, without
-// reading the variant first.
+// Writes the ledger entry of one stock change, for adjustStock,
+// takeOrderedStock and returnOrderedStock. variant is the document after an
+// atomic $inc, so nothing else changed the stock in between: before = after -
+// change, exactly, without reading the variant first.
 // orderId: only when an order made the change.
 const recordStockChange = async (
   actor,
@@ -180,4 +180,34 @@ export const takeOrderedStock = async (
   );
 
   return { isTaken: true, availableQuantity: null };
+};
+
+// Puts the units of one line of a cancelled order back, and writes its ledger
+// entry: the reverse of takeOrderedStock.
+// $inc, so MongoDB does the adding: a sale at the same moment is never lost.
+// Nothing here stops a second return. cancelOrder does: an order can become
+// cancelled only once, and this runs only after that.
+// A hidden variant gets its units back too: they are still on the shelf.
+// actor: who cancelled the order.
+// session is required: the stock and the order change together or not at all.
+export const returnOrderedStock = async (
+  actor,
+  { variantId, quantity, orderId },
+  { session },
+) => {
+  const variant = await Variant.findOneAndUpdate(
+    { _id: variantId },
+    { $inc: { stock: quantity } },
+    { returnDocument: 'after', session },
+  );
+  // The variant was deleted, so there is no stock to add to and nothing to
+  // record. Not an error: the customer must still be able to cancel.
+  if (!variant) return;
+
+  await recordStockChange(
+    actor,
+    variant,
+    { change: quantity, reason: STOCK_REASONS.ORDER_CANCELLED, orderId },
+    { session },
+  );
 };
