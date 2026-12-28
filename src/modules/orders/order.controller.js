@@ -4,6 +4,7 @@ import {
   cancelMyOrder,
   getMyOrder,
   listMyOrders,
+  listOrders,
   placeOrder,
 } from './order.service.js';
 
@@ -45,4 +46,13 @@ export const cancelMyOrderController = async (req, res) => {
     req.validated.body.reason,
   );
   sendSuccess(res, 200, { order });
+};
+
+// GET /admin/orders. Staff only (order.admin.routes.js); every filter comes from
+// the query.
+export const listOrdersController = async (req, res) => {
+  const { orders, total } = await listOrders(req.validated.query);
+  const meta = buildPaginationMeta({ ...req.validated.query, total });
+
+  sendSuccess(res, 200, { orders }, meta);
 };

@@ -62,3 +62,20 @@ export const PAYMENT_METHODS = Object.freeze({
 });
 
 export const ORDER_CURRENCY = 'EGP';
+
+// Length of a whole order number, ORD-20261227-9F3A61C2 (createOrderNumber). The
+// limit of the staff search: a longer text can never match, so it is refused
+// without asking the database. Change it if the shape of the number changes.
+export const ORDER_NUMBER_LENGTH = 21;
+
+// The sort allow-list of the staff queue: each name a client may send in ?sort=
+// and the sort it means, as in PRODUCT_SORTS. "-" means newest first.
+// _id breaks ties, and it always goes in the same direction as createdAt: an
+// index can be read from its start or from its end, but not one key up and the
+// other down (MongoDB Manual, "Use Indexes to Sort Query Results").
+export const ORDER_QUEUE_SORTS = Object.freeze({
+  createdAt: { createdAt: 1, _id: 1 },
+  '-createdAt': { createdAt: -1, _id: -1 },
+});
+// Oldest first: this is a work queue, so who waits longest is served first.
+export const DEFAULT_ORDER_QUEUE_SORT = 'createdAt';

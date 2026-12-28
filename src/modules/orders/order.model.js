@@ -272,4 +272,13 @@ const orderSchema = new mongoose.Schema(
 // each one is cheap.
 orderSchema.index({ userId: 1, createdAt: -1, _id: -1 });
 
+// GET /admin/orders: the staff queue. Same idea: the status asked for comes first,
+// then exactly the list's sort. With a few statuses ($in), MongoDB reads each one
+// in order and merges them, so it still does not sort in memory (MongoDB Manual,
+// "The ESR (Equality, Sort, Range) Guideline"). Read from its end, the same index
+// gives newest first.
+orderSchema.index({ status: 1, createdAt: 1, _id: 1 });
+// The same list without a status: all orders, or the ones in a date range.
+orderSchema.index({ createdAt: 1, _id: 1 });
+
 export const Order = mongoose.model('Order', orderSchema);

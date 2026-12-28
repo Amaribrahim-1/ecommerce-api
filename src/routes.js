@@ -15,6 +15,7 @@ import { cartRouter } from './modules/cart/cart.routes.js';
 import { checkoutRouter } from './modules/checkout/checkout.routes.js';
 import { orderRouter } from './modules/orders/order.routes.js';
 import { myOrderRouter } from './modules/orders/order.me.routes.js';
+import { orderAdminRouter } from './modules/orders/order.admin.routes.js';
 
 // The root router, mounted under /api/v1 in app.js. It only decides the prefix
 // of each module; every module owns its endpoints in <entity>.routes.js and is
@@ -55,3 +56,5 @@ apiRouter.use('/checkout', checkoutRouter);
 apiRouter.use('/orders', orderRouter);
 
 apiRouter.use('/users/me/orders', myOrderRouter);
+
+apiRouter.use('/admin/orders', orderAdminRouter);

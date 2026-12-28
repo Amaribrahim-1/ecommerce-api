@@ -73,6 +73,14 @@ export const listUsers = async (query) => {
   return { users, total };
 };
 
+// The id of the account with exactly this email, or null. Asked by the staff
+// order search (orders), which knows customers by id only. email is already
+// trimmed and lowercased (emailSchema), like the stored one.
+export const findUserIdByEmail = async (email) => {
+  const user = await User.findOne({ email }).select('_id');
+  return user ? user._id : null;
+};
+
 // Both ids are strings (req.currentUser.id and the :id param), so === works.
 // Prevents an admin from locking themselves out by mistake.
 const assertNotSelf = (actorId, targetId) => {

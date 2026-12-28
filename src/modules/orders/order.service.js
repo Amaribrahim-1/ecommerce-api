@@ -1,5 +1,6 @@
 import mongoose from 'mongoose';
 import { AppError } from '../../common/errors/AppError.js';
+import { escapeRegex } from '../../common/utils/escapeRegex.js';
 import {
   AUDIT_ACTIONS,
   AUDIT_ENTITY_TYPES,
@@ -14,9 +15,11 @@ import {
 import { priceCart } from '../checkout/pricing.service.js';
 import { countCouponUse, releaseCouponUse } from '../coupons/coupon.service.js';
 import { findAddressOrThrow } from '../users/address.service.js';
+import { findUserIdByEmail } from '../users/user.service.js';
 import {
   CANCELLABLE_STATUSES,
   CUSTOMER_CANCELLABLE_STATUSES,
+  ORDER_QUEUE_SORTS,
   ORDER_STATUS_LABELS,
   ORDER_STATUSES,
   PAYMENT_STATUS_LABELS,
@@ -315,6 +318,74 @@ export const cancelMyOrder = async (user, orderId, reason) => {
   );
 
   return toCustomerOrder(order);
+};
+
+// One row of the staff queue: the customer's row, plus what staff need to choose
+// the next order. The phone and the email are personal data, so they show only
+// when one order is opened (toStaffOrder).
+// order.userId must be populated with the name: it holds the customer here, not
+// an id. null = the account no longer exists (Mongoose docs, "What If There's No
+// Foreign Document?").
+const toStaffOrderSummary = (order) => ({
+  ...toOrderSummary(order),
+  paymentStatus: order.paymentStatus,
+  paymentStatusLabel: PAYMENT_STATUS_LABELS[order.paymentStatus],
+  customer: order.userId && {
+    _id: order.userId._id,
+    name: order.userId.name,
+  },
+  governorate: order.shippingAddress.governorate,
+});
+
+// GET /admin/orders: one page of the orders of every customer, plus the total for
+// the same filter. query is already checked and always holds a sort. Who may ask
+// is decided by the route (authorize); nothing here limits it to one customer.
+export const listOrders = async (query) => {
+  const { status, paymentStatus, orderNumber, from, to } = query;
+  const { email, customerId, sort, page, limit } = query;
+
+  // Keys are added only when the filter is used.
+  const filter = {};
+  if (status) filter.status = { $in: status };
+  if (paymentStatus) filter.paymentStatus = paymentStatus;
+  // A part of the number, anywhere in it. This cannot use an index well (MongoDB
+  // Manual, "$regex"); accepted, because staff search one order at a time.
+  if (orderNumber) filter.orderNumber = { $regex: escapeRegex(orderNumber) };
+
+  // Date range on createdAt, both ends inclusive, as in the audit log.
+  if (from || to) {
+    filter.createdAt = {};
+    if (from) filter.createdAt.$gte = from;
+    if (to) filter.createdAt.$lte = to;
+  }
+
+  // Which customer: by id or by email. Both write filter.userId, so the Zod schema
+  // refuses them together.
+  if (customerId) filter.userId = customerId;
+  // An order holds the customer's id, not the email, so the email is turned into
+  // an id first. The whole email, so it is one customer at most: a part such as
+  // "gmail" would match thousands of accounts, and all their ids would go into
+  // the filter. No such account = no orders, not an error.
+  if (email) {
+    const emailOwnerId = await findUserIdByEmail(email);
+    if (!emailOwnerId) return { orders: [], total: 0 };
+    filter.userId = emailOwnerId;
+  }
+
+  const skip = (page - 1) * limit;
+
+  // populate reads the customers of the whole page in one more query, not one
+  // query for each order.
+  const [orders, total] = await Promise.all([
+    Order.find(filter)
+      .sort(ORDER_QUEUE_SORTS[sort])
+      .skip(skip)
+      .limit(limit)
+      .populate({ path: 'userId', select: 'name' }),
+    Order.countDocuments(filter),
+  ]);
+
+  return { orders: orders.map(toStaffOrderSummary), total };
 };
 
 // Is one of these variants in an order that can still be cancelled? Asked by
