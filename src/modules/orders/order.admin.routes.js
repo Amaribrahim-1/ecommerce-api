@@ -4,8 +4,10 @@ import { validation } from '../../common/middlewares/validation.js';
 import { idParamsSchema } from '../../common/validators/objectIdSchema.js';
 import { authenticate, authorize } from '../auth/auth.middleware.js';
 import {
+  acceptOrderController,
   getOrderController,
   listOrdersController,
+  packOrderController,
 } from './order.controller.js';
 import { listOrdersQuerySchema } from './order.validation.js';
 
@@ -30,4 +32,20 @@ orderAdminRouter.get(
   '/:id',
   validation({ params: idParamsSchema }),
   getOrderController,
+);
+
+// Moving an order one step forward: one action for each step, not PATCH
+// { status }. The client asks for a step, and the server decides the status.
+// Order of checks: 401 -> 403 -> 400 (a bad id)
+// -> 404 (not found) -> 409 (the order is not in the status before this step).
+orderAdminRouter.post(
+  '/:id/accept',
+  validation({ params: idParamsSchema }),
+  acceptOrderController,
+);
+
+orderAdminRouter.post(
+  '/:id/pack',
+  validation({ params: idParamsSchema }),
+  packOrderController,
 );

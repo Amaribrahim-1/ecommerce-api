@@ -205,18 +205,18 @@ export const getMyOrder = async (userId, orderId) => {
   return toCustomerOrder(order);
 };
 
-// Called only after the conditional update of cancelOrder matched nothing, to
-// choose the answer. The update has already refused, so this read decides
-// nothing. orderFilter holds the owner too, so a customer gets the same 404 for
-// "not found" and "not yours", and never learns the state of another order.
-const explainRefusedCancel = async (orderFilter, session) => {
+// Called only after a conditional update (cancelOrder, moveOrder) matched nothing,
+// to choose the answer. The update has already refused, so this read decides
+// nothing. For a customer, orderFilter holds the owner too, so "not found" and
+// "not yours" give the same 404, and they never learn the state of another order.
+const explainRefusedChange = async (orderFilter, session) => {
   const order = await Order.findOne(orderFilter)
     .select('status')
     .session(session);
   if (!order) return new AppError('Order not found', 404);
 
   return new AppError(
-    `This order cannot be cancelled now; its status is "${ORDER_STATUS_LABELS[order.status]}"`,
+    `This step is not allowed now; the order status is "${ORDER_STATUS_LABELS[order.status]}"`,
     409,
   );
 };
@@ -267,7 +267,7 @@ const cancelOrder = async (actor, orderFilter, { allowedStatuses, reason }) =>
     // null = the filter matched nothing. That is not an error by itself, so we
     // throw: nothing below may run for an order that was not cancelled just now.
     // This is what gives the stock back only once: a second click stops here.
-    if (!oldOrder) throw await explainRefusedCancel(orderFilter, session);
+    if (!oldOrder) throw await explainRefusedChange(orderFilter, session);
 
     // Give back what placeOrder took. The items and the coupon never change, so
     // the old order is fine here. One line after the other, as in placeOrder.
@@ -451,6 +451,77 @@ export const getOrder = async (orderId) => {
 
   return toStaffOrder(order);
 };
+
+// Moves one order a single step forward. fromStatus is the status the order must
+// be in now; where it goes comes from NEXT_ORDER_STATUS, the only list of moves.
+// So an order can never skip a step or go back.
+// The change and its audit entry are saved together or not at all; same rules as
+// placeOrder.
+// actor: the staff member, written in the history and in the audit log.
+// extraFields: what else this step saves, in the same update as the status. This
+// function does not know what they mean; the caller does.
+// now: a step that saves its own time sends it, so that time and the one in the
+// history are the same moment.
+const moveOrder = async (
+  actor,
+  orderId,
+  fromStatus,
+  { extraFields = {}, now = new Date() } = {},
+) => {
+  const toStatus = NEXT_ORDER_STATUS[fromStatus];
+
+  await mongoose.connection.transaction(async (session) => {
+    // As in cancelOrder, the check is inside the filter. When two staff members
+    // press the same button together, the second one finds no order in
+    // fromStatus any more.
+    // No returnDocument: only one status is allowed here, so the old one is
+    // already known (fromStatus). The result only says whether it matched.
+    const matchedOrder = await Order.findOneAndUpdate(
+      { _id: orderId, status: fromStatus },
+      {
+        // status is last, so extraFields can never replace it.
+        $set: { ...extraFields, status: toStatus },
+        $push: {
+          statusHistory: {
+            status: toStatus,
+            at: now,
+            by: actor._id,
+            byRole: actor.role,
+          },
+        },
+      },
+      { runValidators: true, session },
+    );
+
+    // Before the audit entry: a move that did not happen must not be recorded.
+    if (!matchedOrder) {
+      throw await explainRefusedChange({ _id: orderId }, session);
+    }
+
+    await recordAudit(
+      {
+        actor,
+        action: AUDIT_ACTIONS.ORDER_STATUS_CHANGED,
+        entityType: AUDIT_ENTITY_TYPES.ORDER,
+        entityId: orderId,
+        before: { status: fromStatus },
+        after: { status: toStatus },
+      },
+      { session },
+    );
+  });
+
+  // After the transaction, not inside it: getOrder reads without the session, so
+  // inside it would still see the old status.
+  return getOrder(orderId);
+};
+
+// The staff steps, one for each button. Each one only says where it starts.
+export const acceptOrder = (actor, orderId) =>
+  moveOrder(actor, orderId, ORDER_STATUSES.PENDING);
+
+export const packOrder = (actor, orderId) =>
+  moveOrder(actor, orderId, ORDER_STATUSES.ACCEPTED);
 
 // Is one of these variants in an order that can still be cancelled? Asked by
 // deleteProduct (catalog), so what "can still be cancelled" means stays here.

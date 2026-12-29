@@ -1,11 +1,13 @@
 import { buildPaginationMeta } from '../../common/http/buildPaginationMeta.js';
 import { sendSuccess } from '../../common/http/sendSuccess.js';
 import {
+  acceptOrder,
   cancelMyOrder,
   getMyOrder,
   getOrder,
   listMyOrders,
   listOrders,
+  packOrder,
   placeOrder,
 } from './order.service.js';
 
@@ -61,5 +63,19 @@ export const listOrdersController = async (req, res) => {
 // GET /admin/orders/:id
 export const getOrderController = async (req, res) => {
   const order = await getOrder(req.validated.params.id);
+  sendSuccess(res, 200, { order });
+};
+
+// POST /admin/orders/:id/accept: pending -> accepted. The whole user is passed,
+// as in cancelMyOrderController: the history and the audit log store who did it
+// and their role. The client sends no status; the service decides the move.
+export const acceptOrderController = async (req, res) => {
+  const order = await acceptOrder(req.currentUser, req.validated.params.id);
+  sendSuccess(res, 200, { order });
+};
+
+// POST /admin/orders/:id/pack: accepted -> packing.
+export const packOrderController = async (req, res) => {
+  const order = await packOrder(req.currentUser, req.validated.params.id);
   sendSuccess(res, 200, { order });
 };
