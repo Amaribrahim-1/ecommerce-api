@@ -8,6 +8,7 @@ import {
   getOrder,
   listMyOrders,
   listOrders,
+  markOrderPaid,
   packOrder,
   placeOrder,
   shipOrder,
@@ -94,8 +95,15 @@ export const shipOrderController = async (req, res) => {
 };
 
 // POST /admin/orders/:id/deliver: shipped -> delivered. The payment is a separate
-// action (P6-T03).
+// action (markOrderPaidController).
 export const deliverOrderController = async (req, res) => {
   const order = await deliverOrder(req.currentUser, req.validated.params.id);
+  sendSuccess(res, 200, { order });
+};
+
+// POST /admin/orders/:id/mark-paid: the cash of a delivered order arrived. No
+// body: who confirmed it comes from the token, and the time from the server.
+export const markOrderPaidController = async (req, res) => {
+  const order = await markOrderPaid(req.currentUser, req.validated.params.id);
   sendSuccess(res, 200, { order });
 };

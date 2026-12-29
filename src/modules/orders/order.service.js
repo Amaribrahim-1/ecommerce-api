@@ -41,8 +41,9 @@ const toHistoryEntry = (entry) => ({
 // One whole order as its customer sees it. Every customer endpoint that returns
 // an order uses it, so the order always has one shape.
 // The fields are written one by one (unlike toStaffProduct): the order also
-// holds staff ids (statusHistory.by, cancellation.cancelledBy), and a field
-// added to the model later stays hidden until someone adds it here.
+// holds staff ids (statusHistory.by, cancellation.cancelledBy,
+// paymentConfirmedBy), and a field added to the model later stays hidden until
+// someone adds it here.
 // byRole and cancelledByRole are enough to say "you" or "the store" did it.
 // Every price is the copy saved with the order; the catalog is not read.
 const toCustomerOrder = (order) => ({
@@ -55,6 +56,8 @@ const toCustomerOrder = (order) => ({
   paymentMethod: order.paymentMethod,
   paymentStatus: order.paymentStatus,
   paymentStatusLabel: PAYMENT_STATUS_LABELS[order.paymentStatus],
+  // Absent until the cash is confirmed (markOrderPaid).
+  paidAt: order.paidAt,
   items: order.items,
   shippingAddress: order.shippingAddress,
   coupon: order.coupon,
@@ -438,6 +441,8 @@ const toStaffOrder = (order) => ({
     by: entry.by,
   })),
   cancellation: order.cancellation,
+  // Not in the customer's version at all: the customer sees paidAt only.
+  paymentConfirmedBy: order.paymentConfirmedBy,
   allowedActions: getAllowedActions(order),
 });
 
@@ -540,7 +545,7 @@ export const shipOrder = (actor, orderId, { carrier, trackingNote }) => {
 };
 
 // The customer has the parcel. The payment stays pending: confirming the cash is
-// its own action (P6-T03).
+// its own action (markOrderPaid).
 // The path 'shipment.deliveredAt', not a whole shipment object: $set with an
 // object replaces all of it, and the carrier and shippedAt would be lost
 // (MongoDB Manual, "$set").
@@ -551,6 +556,74 @@ export const deliverOrder = (actor, orderId) => {
     now,
     extraFields: { 'shipment.deliveredAt': now },
   });
+};
+
+// Called only after markOrderPaid matched nothing, to choose the answer. Its own
+// function, because explainRefusedChange tells only the order status: for an
+// order that is already paid it would say "Delivered", which is not the reason.
+const explainRefusedPayment = async (orderId, session) => {
+  const order = await Order.findById(orderId)
+    .select('status paymentStatus')
+    .session(session);
+  if (!order) return new AppError('Order not found', 404);
+
+  if (order.paymentStatus === PAYMENT_STATUSES.PAID) {
+    return new AppError('The payment of this order is already confirmed', 409);
+  }
+
+  return new AppError(
+    `Payment can be confirmed only after delivery; the order status is "${ORDER_STATUS_LABELS[order.status]}"`,
+    409,
+  );
+};
+
+// POST /admin/orders/:id/mark-paid. The courier handed over the cash of a
+// delivered order. Not moveOrder: the order itself does not move, so status and
+// statusHistory stay as they are.
+// The change and its audit entry are saved together or not at all; same rules as
+// placeOrder.
+// actor: the staff member who confirms, kept on the order and in the audit log.
+export const markOrderPaid = async (actor, orderId) => {
+  await mongoose.connection.transaction(async (session) => {
+    // The same three conditions as in getAllowedActions, which is only advice for
+    // the screen. Here they are the guard: of two clicks, the second one finds no
+    // unpaid order any more, so the first paidAt is never replaced.
+    const matchedOrder = await Order.findOneAndUpdate(
+      {
+        _id: orderId,
+        status: ORDER_STATUSES.DELIVERED,
+        paymentMethod: PAYMENT_METHODS.COD,
+        paymentStatus: PAYMENT_STATUSES.PENDING,
+      },
+      {
+        $set: {
+          paymentStatus: PAYMENT_STATUSES.PAID,
+          paidAt: new Date(),
+          paymentConfirmedBy: actor._id,
+        },
+      },
+      { runValidators: true, session },
+    );
+
+    // Before the audit entry: a payment that was not confirmed just now must not
+    // be recorded.
+    if (!matchedOrder) throw await explainRefusedPayment(orderId, session);
+
+    await recordAudit(
+      {
+        actor,
+        action: AUDIT_ACTIONS.ORDER_PAYMENT_STATUS_CHANGED,
+        entityType: AUDIT_ENTITY_TYPES.ORDER,
+        entityId: orderId,
+        before: { paymentStatus: PAYMENT_STATUSES.PENDING },
+        after: { paymentStatus: PAYMENT_STATUSES.PAID },
+      },
+      { session },
+    );
+  });
+
+  // After the transaction, as in moveOrder.
+  return getOrder(orderId);
 };
 
 // Is one of these variants in an order that can still be cancelled? Asked by

@@ -8,6 +8,7 @@ import {
   deliverOrderController,
   getOrderController,
   listOrdersController,
+  markOrderPaidController,
   packOrderController,
   shipOrderController,
 } from './order.controller.js';
@@ -62,4 +63,12 @@ orderAdminRouter.post(
   '/:id/deliver',
   validation({ params: idParamsSchema }),
   deliverOrderController,
+);
+
+// Not a step of the journey: it changes the payment status only. Same order of
+// checks; 409 = not delivered yet, cancelled, or already paid.
+orderAdminRouter.post(
+  '/:id/mark-paid',
+  validation({ params: idParamsSchema }),
+  markOrderPaidController,
 );

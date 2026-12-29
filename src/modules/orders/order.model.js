@@ -240,6 +240,14 @@ const orderSchema = new mongoose.Schema(
       enum: Object.values(PAYMENT_STATUSES),
       default: PAYMENT_STATUSES.PENDING,
     },
+    // When the cash was confirmed, and which staff member confirmed it. Absent
+    // until then (P6-T03). The history of the money is here and in the audit
+    // log; statusHistory is for the journey only.
+    paidAt: Date,
+    paymentConfirmedBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+    },
     // Not filled by a default: whoever creates the order adds the first entry
     // (pending), because only the service knows who placed it.
     statusHistory: {
