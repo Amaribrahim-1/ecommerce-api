@@ -83,7 +83,7 @@ These apply to every task, so the task files do not repeat them.
 | [x] | P6-T01 | Admin order queue | P5-T04 |
 | [x] | P6-T02 | Order status transitions | P6-T01 |
 | [x] | P6-T03 | COD payment confirmation | P6-T02 |
-| [ ] | P6-T04 | Staff cancellation | P6-T02, P5-T05 |
+| [x] | P6-T04 | Staff cancellation | P6-T02, P5-T05 |
 | [ ] | P6-T05 | Permissions matrix and role walkthrough | P6-T04 |
 
 ## Phase 7: Stretch and polish (`phase-7-stretch-and-polish.md`)

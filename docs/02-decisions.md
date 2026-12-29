@@ -1231,6 +1231,30 @@ The learner accepted both proposals (marked below). At their request the mentor 
 - **P7-T02 (report):** choose which date an order counts on: `createdAt`, `shipment.deliveredAt` or `paidAt`. No index covers `paidAt`.
 - **P7-T04 (returns):** a refund never changes `paymentStatus`; it lives on the ReturnRequest.
 
+### Staff cancellation (P6-T04)
+The learner accepted both proposals (marked below). At their request the mentor wrote the code. Design: `docs/design/order-state-machine.md`, T5 to T7. Sources through Context7: Zod (`trim()` and `min()` run in the order they are written), MongoDB Manual ("Transactions in Applications": the callback API runs the transaction again after a `TransientTransactionError`). Zod 4.6.7 and Mongoose 9.12.3 are installed.
+
+**`POST /api/v1/admin/orders/:id/cancel` (admin and order operator)**
+- From `pending`, `accepted` and `packing`. From `shipped` on, or already cancelled -> `409`. Answer: `200 { order }`, the shape of `GET /admin/orders/:id`.
+- Its own endpoint, not the customer's with an `if` on the role: the two differ in whose order, from which statuses, whether a reason is required, and the shape of the answer.
+
+**`cancelOrderAsStaff(actor, orderId, reason)`** gives `cancelOrder` (P5-T05) the staff's rules: `{ _id }` and `CANCELLABLE_STATUSES`. The code of `cancelOrder` did not change.
+- It answers with `getOrder`: the order from `cancelOrder` holds the customer's id only, not the name and contact.
+
+**The reason is required, and only must not be empty (accepted proposal).** Spaces only counts as empty; at most 500 characters. Rejected: a minimum length. It would refuse a clear short reason and still accept "..........".
+- The customer reads it word for word (P1-T09), so staff must not write internal remarks in it.
+
+**Every unit goes back to the stock, a damaged one included (accepted proposal).** The damaged unit is taken out afterwards with a stock adjustment (`damaged`), so the ledger tells what happened: an order was cancelled, then a unit was damaged. Rejected: choosing at cancel time what goes back (it changes `cancelOrder` itself).
+- Known gap, accepted: an order operator may not adjust stock. Until an admin or a catalog manager does, the damaged unit is for sale.
+
+**Verification**
+- Mentor: 23 checks over HTTP through the real app, on in-memory data with a simulated rollback. **Not run against Atlas.**
+- Learner: Postman still to be confirmed.
+
+**Impact on other tasks**
+- **P6-T05:** one more endpoint for the permissions table.
+- **P7-T01 (emails):** staff and customer both cancel through `cancelOrder`; send after it returns. `cancelledByRole` says who did it, and the reason can go in the email.
+
 ## Open (the learner decides during `/plan-task`)
 - Nothing open now.
 - Subfolders inside `catalog` (promised for the end of Phase 3, P3-T04): it now has 26 files. The mentor suggests staying flat, since the file prefix already gives every file one obvious home.

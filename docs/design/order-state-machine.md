@@ -81,6 +81,8 @@ All in **one transaction**, and the status update is the **first** step (it deci
 
 As built in P5-T05 (`cancelOrder` in `order.service.js`): steps 1 and 2 are one update of the same document. A variant that no longer exists is skipped, and `usedCount` never goes below 0; neither stops the cancellation. A product cannot be deleted while an order in `pending`, `accepted` or `packing` holds one of its variants.
 
+As built in P6-T04: staff cancel through `cancelOrderAsStaff` (`POST /api/v1/admin/orders/:id/cancel`), the customer through `cancelMyOrder`. Both only give `cancelOrder` their own rules.
+
 If step 1 matches nothing, the transaction is aborted and **nothing** in steps 2 to 5 runs. This is what stops a double-click "cancel" from restoring the stock twice.
 
 **Careful: "matches nothing" is not an error by itself.** A conditional update that matches no document just returns `null` (or `matchedCount: 0`); MongoDB does not abort anything on its own. The service must check the result and **throw** (`404` or `409`, see "Order of checks"). Throwing inside `connection.transaction()` / `session.withTransaction()` is what aborts the transaction (Mongoose docs, Transactions; `Connection.prototype.transaction()`, Mongoose 8.x). If the code forgets to throw, steps 2 to 5 run anyway and the stock is restored for an order that was never cancelled.
@@ -170,4 +172,5 @@ This is the base for P6-T02 (transitions), P5-T05 / P6-T04 (cancellation) and P6
 - Whether a plain transition (T1 to T4) writes its audit entry in a transaction with the status update: decided in P6-T02, yes, so a status change never exists without its audit entry.
 - Known gap, accepted for the MVP (P6-T02): a wrong carrier or tracking note cannot be corrected after `shipped`.
 - Known gap, accepted for the MVP (P6-T03): a payment confirmed on the wrong order cannot be undone, because `paid` is final.
+- Known gap, accepted for the MVP (P6-T04): cancelling puts every unit back on sale, a damaged one too, until an admin or a catalog manager takes it out with a stock adjustment.
 - Known gap, accepted for the MVP: a COD customer who refuses the parcel at the door has no path (`shipped` cannot be cancelled). A future `delivery_failed` state (with restock) is the usual answer; it is not in the brief's status list, so it waits until after the MVP.

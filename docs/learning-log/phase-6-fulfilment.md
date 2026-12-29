@@ -173,3 +173,57 @@ The learner accepted the two decisions, then asked the mentor to write the code 
 
 **Impact on other tasks**
 - P7-T02: decide which date an order counts on.
+
+## 2026-12-30 - P6-T04 Staff cancellation
+
+The learner accepted the two decisions, then asked the mentor to write the code and explain every piece. Decisions: `docs/02-decisions.md`, "Staff cancellation (P6-T04)".
+
+**The whole task in one story**
+- Karim is preparing Mona's order (`packing`) when she calls: she is travelling. She cannot cancel any more, and Karim had a button with nothing behind it.
+- Now he cancels it with a reason: the units and the coupon use come back, and Mona reads why.
+
+**The heart of the task: one function, two sets of rules**
+
+| | Customer (`cancelMyOrder`) | Staff (`cancelOrderAsStaff`) |
+|---|---|---|
+| Endpoint | `/users/me/orders/:id/cancel` | `/admin/orders/:id/cancel` |
+| Which order | their own (`_id` + `userId`) | any (`_id`) |
+| From | `pending`, `accepted` | also `packing` |
+| Reason | optional | required |
+
+- Both call `cancelOrder`, which knows nothing about roles. A new kind of actor cost one small function, and the risky transaction was not touched.
+
+**Questions the learner asked**
+
+| Question | Answer |
+|---|---|
+| So staff may cancel the same as the customer, plus a packed order, as long as it has not left? | Yes. `packing` means "being prepared", until Karim presses "ship" |
+| Did we not already have a cancel route? | That one is the customer's (P5-T05). Two doors, each with its own guard, into the same room |
+
+**Traps**
+- `optionalText` turns `""` into "not sent" and lets it pass: wrong for a required reason.
+- `trim()` must come before `min(1)`, or a reason of spaces passes.
+- `getOrder` reads without the session, so it must run after the transaction has ended.
+
+**How it is built, file by file**
+1. `order.validation.js`: `cancelOrderSchema`.
+2. `order.service.js`: `cancelOrderAsStaff`.
+3. `order.controller.js`, `order.admin.routes.js`: one of each.
+
+**Review (`/review-task`, 2026-12-30): "Ready"**
+- No bug found, and no code changed in the review. The mentor reviewed the mentor's own code, so the checks below matter more than usual.
+- Improved: the state machine document says what was built and names the new known gap.
+
+**Verification**
+- Mentor: ESLint and Prettier clean; 23 checks over HTTP on in-memory data only, **not** on Atlas.
+- Learner still to confirm in Postman: no reason -> `400`; a `packing` order of 2 units with a coupon -> `200`, stock +2, `usedCount` -1; the same again -> `409`, stock unchanged; a `shipped` order -> `409`; the customer sees the reason but not `cancelledBy`; `401` and `403`.
+
+**Concepts to study:** parameterizing a service by policy. Then write `cancelOrderAsStaff` again without looking.
+
+**Open questions for the learner**
+- Karim presses "ship" while a colleague presses "cancel". What stops the order from being shipped **and** its stock given back?
+- Without the `await` before `cancelOrder`, what could Karim see in the answer?
+
+**Impact on other tasks**
+- P6-T05: one more endpoint for the table.
+- P7-T01: the cancellation email is sent after `cancelOrder` returns, never inside.
