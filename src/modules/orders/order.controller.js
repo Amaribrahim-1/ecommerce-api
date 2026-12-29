@@ -3,12 +3,14 @@ import { sendSuccess } from '../../common/http/sendSuccess.js';
 import {
   acceptOrder,
   cancelMyOrder,
+  deliverOrder,
   getMyOrder,
   getOrder,
   listMyOrders,
   listOrders,
   packOrder,
   placeOrder,
+  shipOrder,
 } from './order.service.js';
 
 // HTTP in and out only. The rules live in order.service.js.
@@ -77,5 +79,23 @@ export const acceptOrderController = async (req, res) => {
 // POST /admin/orders/:id/pack: accepted -> packing.
 export const packOrderController = async (req, res) => {
   const order = await packOrder(req.currentUser, req.validated.params.id);
+  sendSuccess(res, 200, { order });
+};
+
+// POST /admin/orders/:id/ship: packing -> shipped. The body holds what staff know
+// about the parcel: { carrier, trackingNote }, both optional.
+export const shipOrderController = async (req, res) => {
+  const order = await shipOrder(
+    req.currentUser,
+    req.validated.params.id,
+    req.validated.body,
+  );
+  sendSuccess(res, 200, { order });
+};
+
+// POST /admin/orders/:id/deliver: shipped -> delivered. The payment is a separate
+// action (P6-T03).
+export const deliverOrderController = async (req, res) => {
+  const order = await deliverOrder(req.currentUser, req.validated.params.id);
   sendSuccess(res, 200, { order });
 };

@@ -5,11 +5,13 @@ import { idParamsSchema } from '../../common/validators/objectIdSchema.js';
 import { authenticate, authorize } from '../auth/auth.middleware.js';
 import {
   acceptOrderController,
+  deliverOrderController,
   getOrderController,
   listOrdersController,
   packOrderController,
+  shipOrderController,
 } from './order.controller.js';
-import { listOrdersQuerySchema } from './order.validation.js';
+import { listOrdersQuerySchema, shipOrderSchema } from './order.validation.js';
 
 // The orders of every customer, mounted at /api/v1/admin/orders. There is no
 // ownership check here, unlike in order.me.routes.js: the role is the only thing
@@ -36,7 +38,7 @@ orderAdminRouter.get(
 
 // Moving an order one step forward: one action for each step, not PATCH
 // { status }. The client asks for a step, and the server decides the status.
-// Order of checks: 401 -> 403 -> 400 (a bad id)
+// Only ship takes a body. Order of checks: 401 -> 403 -> 400 (a bad id or body)
 // -> 404 (not found) -> 409 (the order is not in the status before this step).
 orderAdminRouter.post(
   '/:id/accept',
@@ -48,4 +50,16 @@ orderAdminRouter.post(
   '/:id/pack',
   validation({ params: idParamsSchema }),
   packOrderController,
+);
+
+orderAdminRouter.post(
+  '/:id/ship',
+  validation({ params: idParamsSchema, body: shipOrderSchema }),
+  shipOrderController,
+);
+
+orderAdminRouter.post(
+  '/:id/deliver',
+  validation({ params: idParamsSchema }),
+  deliverOrderController,
 );

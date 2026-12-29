@@ -40,6 +40,11 @@ export const NEXT_ORDER_STATUS = Object.freeze({
 // AUDIT_NOTE_MAX.
 export const ORDER_CANCEL_REASON_MAX = 500;
 
+// Shipment texts, both optional. Practical limits, not documented rules. The
+// customer sees both of them.
+export const ORDER_CARRIER_MAX = 100; // "Bosta"
+export const ORDER_TRACKING_NOTE_MAX = 500; // tracking number, courier phone
+
 // What people read instead of the code, sent next to it as statusLabel. Display
 // text only: the code is what is stored and compared. One map, so the customer
 // and the staff read the same words.

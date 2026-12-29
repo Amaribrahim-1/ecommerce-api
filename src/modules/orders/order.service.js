@@ -523,6 +523,36 @@ export const acceptOrder = (actor, orderId) =>
 export const packOrder = (actor, orderId) =>
   moveOrder(actor, orderId, ORDER_STATUSES.ACCEPTED);
 
+// The parcel left with the courier. shipment: { carrier, trackingNote }, both
+// optional: Mongoose drops undefined from an update (Mongoose docs, "Undefined
+// Values in Updates"), so what was not sent is not stored.
+export const shipOrder = (actor, orderId, { carrier, trackingNote }) => {
+  const now = new Date();
+
+  return moveOrder(actor, orderId, ORDER_STATUSES.PACKING, {
+    now,
+    extraFields: {
+      'shipment.carrier': carrier,
+      'shipment.trackingNote': trackingNote,
+      'shipment.shippedAt': now,
+    },
+  });
+};
+
+// The customer has the parcel. The payment stays pending: confirming the cash is
+// its own action (P6-T03).
+// The path 'shipment.deliveredAt', not a whole shipment object: $set with an
+// object replaces all of it, and the carrier and shippedAt would be lost
+// (MongoDB Manual, "$set").
+export const deliverOrder = (actor, orderId) => {
+  const now = new Date();
+
+  return moveOrder(actor, orderId, ORDER_STATUSES.SHIPPED, {
+    now,
+    extraFields: { 'shipment.deliveredAt': now },
+  });
+};
+
 // Is one of these variants in an order that can still be cancelled? Asked by
 // deleteProduct (catalog), so what "can still be cancelled" means stays here.
 // Use the answer in an if: exists() gives { _id } or null.

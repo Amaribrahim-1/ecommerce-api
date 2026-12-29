@@ -9,9 +9,11 @@ import { emailSchema } from '../users/user.validation.js';
 import {
   DEFAULT_ORDER_QUEUE_SORT,
   ORDER_CANCEL_REASON_MAX,
+  ORDER_CARRIER_MAX,
   ORDER_NUMBER_LENGTH,
   ORDER_QUEUE_SORTS,
   ORDER_STATUSES,
+  ORDER_TRACKING_NOTE_MAX,
   PAYMENT_METHODS,
   PAYMENT_STATUSES,
 } from './order.constants.js';
@@ -109,4 +111,12 @@ export const listOrdersQuerySchema = z
 // stripped: the client asks to cancel, it never chooses the new state.
 export const cancelMyOrderSchema = z.object({
   reason: optionalText('Reason', ORDER_CANCEL_REASON_MAX),
+});
+
+// POST /admin/orders/:id/ship. Both are optional, so a request without a body is
+// fine. Unknown keys (status, shippedAt, ...) are stripped: the server sets the
+// status and the time.
+export const shipOrderSchema = z.object({
+  carrier: optionalText('Carrier', ORDER_CARRIER_MAX),
+  trackingNote: optionalText('Tracking note', ORDER_TRACKING_NOTE_MAX),
 });
