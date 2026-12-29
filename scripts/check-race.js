@@ -1,20 +1,26 @@
 // Proves that the last unit, and the last use of a coupon, are sold only once
-// when several customers order at the same moment. Run: npm run check:race
+// when several customers order at the same moment, and that an order is shipped
+// only once when several staff members press "ship" together.
+// Run: npm run check:race
 // (the server must be running, for example with npm run dev).
 //
 // It is a client, like Postman: it talks to the API over HTTP only and never
 // opens the database. Every run leaves test orders and one used coupon behind,
 // so use it on a development database only.
 //
-// Exit codes: 0 = both scenarios are right, 1 = one is not, or the setup failed.
+// Exit codes: 0 = every scenario is right, 1 = one is not, or the setup failed.
 import { z } from 'zod';
 import { getRaceCheckConfig } from '../src/config/index.js';
 import { CART_LINE_ISSUES } from '../src/modules/cart/cart.constants.js';
 import { COUPON_TYPES } from '../src/modules/coupons/coupon.constants.js';
-import { PAYMENT_METHODS } from '../src/modules/orders/order.constants.js';
+import {
+  ORDER_STATUSES,
+  PAYMENT_METHODS,
+} from '../src/modules/orders/order.constants.js';
 import { MANUAL_STOCK_REASONS } from '../src/modules/audit/auditLog.constants.js';
 
 const CUSTOMER_COUNT = 5;
+const SHIP_CLICK_COUNT = 5;
 // More than enough for everyone, so only the coupon can refuse an order.
 const PLENTY_OF_STOCK = 10;
 const COUPON_LIFETIME_MS = 60 * 60 * 1000;
@@ -274,10 +280,11 @@ const isRefusedForStock = ({ status, details }) =>
 const isRefusedForCouponLimit = ({ status, message }) =>
   status === 409 && message === 'This coupon has reached its usage limit';
 
-const printAnswers = (customers, answers) => {
+// senders: { name } each, in the order of the answers. A refusal has no data.
+const printAnswers = (senders, answers) => {
   answers.forEach(({ status, data, message }, index) => {
-    const text = status === 201 ? data.order.orderNumber : message;
-    console.log(`  ${customers[index].name}  ${status}  ${text}`);
+    const text = data ? data.order.orderNumber : message;
+    console.log(`  ${senders[index].name}  ${status}  ${text}`);
   });
 };
 
@@ -351,6 +358,96 @@ const checkLastCouponUse = async (adminToken, customers) => {
   ]);
 };
 
+// Makes one order that is ready to be shipped, and returns its id. It sets the
+// stock itself, so it works even when the scenario before it failed.
+const preparePackedOrder = async (adminToken, customer) => {
+  await setStock(adminToken, PLENTY_OF_STOCK);
+  const variant = await getVariant(adminToken);
+
+  const { order } = await callApi('POST', '/orders', {
+    token: customer.token,
+    body: await prepareOrder(customer, variant._id),
+  });
+
+  await callApi('POST', `/admin/orders/${order._id}/accept`, {
+    token: adminToken,
+  });
+  await callApi('POST', `/admin/orders/${order._id}/pack`, {
+    token: adminToken,
+  });
+  return order._id;
+};
+
+// One admin account sends all the clicks: the guard looks at the order, not at
+// who asks. A 409 has only one meaning on this endpoint (the order is not in
+// "packing"), so the status is enough here.
+const checkDoubleShip = async (adminToken, customer) => {
+  console.log(
+    `\nScenario C: 1 packed order, ${SHIP_CLICK_COUNT} "ship" clicks`,
+  );
+
+  const orderId = await preparePackedOrder(adminToken, customer);
+
+  // A different carrier in each click, to see whose data was saved.
+  const clicks = Array.from({ length: SHIP_CLICK_COUNT }, (_, index) => ({
+    name: `click${index + 1}`,
+    carrier: `Carrier ${index + 1}`,
+  }));
+
+  console.log(`  Sending ${clicks.length} clicks at the same moment...`);
+  const answers = await Promise.all(
+    clicks.map(({ carrier }) =>
+      sendRequest('POST', `/admin/orders/${orderId}/ship`, {
+        token: adminToken,
+        body: { carrier },
+      }),
+    ),
+  );
+  printAnswers(clicks, answers);
+
+  const { order } = await callApi('GET', `/admin/orders/${orderId}`, {
+    token: adminToken,
+  });
+  const { auditLogs } = await callApi(
+    'GET',
+    `/admin/audit-logs?entityId=${orderId}`,
+    { token: adminToken },
+  );
+
+  const winner = clicks[answers.findIndex(({ status }) => status === 200)];
+  return reportChecks([
+    {
+      what: 'clicks accepted',
+      expected: 1,
+      actual: answers.filter(({ status }) => status === 200).length,
+    },
+    {
+      what: 'clicks refused',
+      expected: clicks.length - 1,
+      actual: answers.filter(({ status }) => status === 409).length,
+    },
+    {
+      what: '"shipped" entries in the history',
+      expected: 1,
+      actual: order.statusHistory.filter(
+        ({ status }) => status === ORDER_STATUSES.SHIPPED,
+      ).length,
+    },
+    {
+      what: '"shipped" entries in the audit log',
+      expected: 1,
+      actual: auditLogs.filter(
+        ({ after }) => after?.status === ORDER_STATUSES.SHIPPED,
+      ).length,
+    },
+    {
+      what: 'carrier saved',
+      expected: winner?.carrier,
+      actual: order.shipment?.carrier,
+    },
+  ]);
+};
+
 const checkRaces = async () => {
   Object.assign(settings, readSettings());
 
@@ -367,18 +464,19 @@ const checkRaces = async () => {
     `Selling ${sku}. Its stock is ${stock} now; this check changes it.`,
   );
 
-  // One after the other: both scenarios use the same variant and carts.
+  // One after the other: the scenarios use the same variant and carts.
   const isStockSafe = await checkLastUnit(adminToken, customers);
   const isCouponSafe = await checkLastCouponUse(adminToken, customers);
+  const isShippingSafe = await checkDoubleShip(adminToken, customers[0]);
 
-  return isStockSafe && isCouponSafe;
+  return isStockSafe && isCouponSafe && isShippingSafe;
 };
 
 // exitCode instead of process.exit(), so the output is flushed first (Node.js
 // docs, "process.exitCode").
 try {
   const isSafe = await checkRaces();
-  console.log(isSafe ? '\nBoth scenarios passed.' : '\nThe race check FAILED.');
+  console.log(isSafe ? '\nAll scenarios passed.' : '\nThe race check FAILED.');
   if (!isSafe) process.exitCode = 1;
 } catch (err) {
   console.error(`\nThe race check could not finish. ${err.message}`);
