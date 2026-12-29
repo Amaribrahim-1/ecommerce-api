@@ -1015,8 +1015,8 @@ The learner asked the mentor to write the whole task, so these are the mentor's 
 The learner asked the mentor to write the whole task, so these are the mentor's picks; the learner went through the flow in chat and then ran it. Sources through Context7: Node.js v24 docs (Globals, `fetch`; Process, `process.exitCode`), MDN ("Window: fetch() method"), Mongoose docs ("Transactions"; pages for 9.13.6, installed 9.12.3).
 
 **`scripts/check-race.js`, run with `npm run check:race`**
-- A client only: it uses the API over HTTP, setup included, and never opens the database. Development database only: every run leaves two test orders and one used coupon.
-- Scenario A: stock 1, 5 customers. Scenario B: a coupon with one use, stock 10, 5 customers. Exit code `0` when every check matches, `1` otherwise.
+- A client only: it uses the API over HTTP, setup included, and never opens the database. Development database only: every run leaves three test orders and one used coupon.
+- Scenario A: stock 1, 5 customers. Scenario B: a coupon with one use, stock 10, 5 customers. Scenario C (added in P6-T02): one packed order, 5 "ship" requests at once. Exit code `0` when every check matches, `1` otherwise.
 - **The reason of every refusal is checked, not only the `409`.** A changed total or an empty cart is a `409` too, and "1 created, 4 refused" would then look like a working guard. The coupon refusal has no code, so its message is compared: changing that text in `coupon.service.js` means changing it in the script.
 - `Promise.all`, not `allSettled`: `fetch` does not reject on a `409`. It rejects when there is no answer at all, and then the result means nothing.
 
@@ -1160,6 +1160,48 @@ The learner accepted the four proposals of part 1 (marked below), then asked the
 - **P6-T03:** `paidAt` goes into `toCustomerOrder`, `paymentConfirmedBy` only into `toStaffOrder`.
 - **P7-T02 (report):** it needs the same `from` / `to` rules; that will be their third use, so move them to `common` then.
 - **Web frontend:** its queue expects whole orders; it must read `firstItemTitle`, `itemCount` and `governorate`, and expect `400` for a part of an email.
+
+### Order status transitions (P6-T02)
+All five proposals below were accepted by the learner. At their request the mentor wrote the code. Design: `docs/design/order-state-machine.md`, T1 to T4. Sources through Context7: Mongoose docs ("How to Use `findOneAndUpdate()`": Atomic Updates, Undefined Values in Updates; "Transactions"; "Validation": Update Validators), MongoDB Manual (`$set`; "In-progress Transactions and Write Conflicts"), `postman-runtime` docs. The pages are the current docs; Mongoose 9.12.3 is installed.
+
+**One endpoint for each step (admin and order operator)**
+- `POST /api/v1/admin/orders/:id/accept`, `/pack`, `/ship`, `/deliver`. Answer: `200 { order }`, the shape of `GET /admin/orders/:id`.
+- The client asks for a step and never sends a status, as with cancelling (P5-T05) and as decided in P1-T09. Only `/ship` has a body.
+- Rejected: one `PATCH /:id/status` with `{ status }`. Less code, but its schema must refuse `pending` and `cancelled`, and accept shipment data with `shipped` only.
+- Unknown order -> `404`. Any other status (a skipped step, a step back, the same button twice, a final status) -> `409` with the current label.
+
+**One shared function: `moveOrder(actor, orderId, fromStatus, { extraFields, now })`**
+- The caller says where the order must be **now**; where it goes comes from `NEXT_ORDER_STATUS`. A skip or a step back cannot even be written.
+- The expected status is in the filter of the update, so of two staff members pressing together one wins and the other gets `409`.
+- No `returnDocument: 'before'`, unlike `cancelOrder`: only one status is allowed, so the old one is already known.
+- `extraFields` go into the same `$set` as the status, so no order is `shipped` without `shippedAt`. `status` is written last, so they cannot replace it.
+- `now` is sent by a step that saves its own time, so `shippedAt` and the history entry hold the same moment.
+- The answer is read by `getOrder` **after** the transaction: it reads without the session, so inside it would still see the old status.
+
+**The move and its audit entry are one transaction**, like stock, prices and cancelling. Rejected: two separate writes. `statusHistory` also says who and when, but the audit log could miss an entry and nobody would know.
+
+**Shipment data**
+- `/ship`: optional `carrier` (at most 100) and `trackingNote` (at most 500), practical limits. An empty text is not stored.
+- **The customer sees both.** It is the first thing they ask after "shipped". Cost: staff must not write internal remarks there. Rejected: showing only the carrier (a tracking number would have no place).
+- `'shipment.deliveredAt'` is set by its path. `$set` with a whole `shipment` object would erase the carrier and `shippedAt`.
+- **Known gap, accepted:** a wrong tracking note cannot be corrected, because a second `/ship` is a `409`. Rejected for now: `PATCH /:id/shipment` (a whole endpoint, with its audit, for a rare case).
+- No `note` on a step: the field exists in the history, the task does not ask for it, and nothing writes it.
+
+**`explainRefusedCancel` is now `explainRefusedChange`**, with a neutral message ("This step is not allowed now; ..."), shared by `cancelOrder` and `moveOrder`. The text of a refused customer cancellation changed with it; the `409` did not.
+
+**The race is proved by Scenario C in `scripts/check-race.js`.** Postman's default run sends one request after the other, which shows the `409` but not two requests at the same moment. Each request carries another carrier, so the script also sees whose data was saved.
+
+**Verification**
+- Learner, in Postman: accept and pack, no cases listed. Ship, deliver and `npm run check:race` are still to be confirmed.
+- Mentor: ESLint and Prettier clean; 55 checks over HTTP through the real app, on in-memory data; the script against a fake API (passes when the guard works, fails when it does not). **Not run against Atlas.**
+
+**Impact on other tasks**
+- **P6-T03:** same pattern, with three conditions in the filter; not through `moveOrder`, because the order status does not change. `explainRefusedChange` tells only the order status, so "already paid" needs its own words.
+- **P6-T04:** reuse `cancelOrder` (P5-T05) and answer with `getOrder`.
+- **P6-T05:** four new endpoints for the permissions table.
+- **P7-T01 (emails):** send after `moveOrder` returns, never inside the transaction, which may run twice.
+- **P7-T04 (returns):** the return window starts at `shipment.deliveredAt`. Orders moved to `delivered` by hand in Atlas do not have it.
+- **Web frontend:** `sendAction` sends `PATCH /:id/status`; it must call one endpoint for each action (`accepted` -> `/accept`, `packing` -> `/pack`, `shipped` -> `/ship`, `delivered` -> `/deliver`).
 
 ## Open (the learner decides during `/plan-task`)
 - Nothing open now.

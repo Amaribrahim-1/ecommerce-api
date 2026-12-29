@@ -69,6 +69,8 @@ Every row also appends one `statusHistory` entry `{ status, at, by, byRole, note
 | T6 | `accepted` | `cancelled` | customer (own order), admin, order operator | status is still `accepted` | see "Cancellation side effects" |
 | T7 | `packing` | `cancelled` | admin, order operator | status is still `packing` | see "Cancellation side effects" |
 
+As built in P6-T02: T1 to T4 are `moveOrder` in `order.service.js`, called by `acceptOrder`, `packOrder`, `shipOrder` and `deliverOrder`. Each has its own endpoint (`POST /api/v1/admin/orders/:id/accept`, `/pack`, `/ship`, `/deliver`). `note` in the history is not written by any of them.
+
 ### Cancellation side effects (T5, T6, T7)
 All in **one transaction**, and the status update is the **first** step (it decides if the cancel is allowed at all):
 1. Conditional update. The filter is `_id` **and** `status` in the states this actor may cancel from (customer: `pending`, `accepted`; staff: `pending`, `accepted`, `packing`), **and** for a customer also `userId` = the user from the token (ownership inside the write). The update sets `status = cancelled`; set `cancellation { cancelledAt, cancelledBy, cancelledByRole, reason }`; push the `statusHistory` entry.
@@ -162,6 +164,7 @@ This is the base for P6-T02 (transitions), P5-T05 / P6-T04 (cancellation) and P6
 ---
 
 ## 4. What this file leaves to later tasks
-- Endpoint shape for transitions (one `PATCH .../status` reading the table, or one route per action): P6-T02. Either way the table above is the single source of truth, kept in one place in the orders module. Its forward moves (T1 to T4) are already in code: `NEXT_ORDER_STATUS` in `order.constants.js` (P6-T01), used for `allowedActions`.
-- Whether a plain transition (T1 to T4) writes its audit entry in a transaction with the status update: P6-T02 (recommended: yes, so a status change never exists without its audit entry).
+- Endpoint shape for transitions: decided in P6-T02, one route per action. The table above stays the single source of truth; its forward moves (T1 to T4) are in code once, `NEXT_ORDER_STATUS` in `order.constants.js`, used by `moveOrder` and by `allowedActions`.
+- Whether a plain transition (T1 to T4) writes its audit entry in a transaction with the status update: decided in P6-T02, yes, so a status change never exists without its audit entry.
+- Known gap, accepted for the MVP (P6-T02): a wrong carrier or tracking note cannot be corrected after `shipped`.
 - Known gap, accepted for the MVP: a COD customer who refuses the parcel at the door has no path (`shipped` cannot be cancelled). A future `delivery_failed` state (with restock) is the usual answer; it is not in the brief's status list, so it waits until after the MVP.
