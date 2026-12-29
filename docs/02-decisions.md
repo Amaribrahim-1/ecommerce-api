@@ -1203,6 +1203,34 @@ All five proposals below were accepted by the learner. At their request the ment
 - **P7-T04 (returns):** the return window starts at `shipment.deliveredAt`. Orders moved to `delivered` by hand in Atlas do not have it.
 - **Web frontend:** `sendAction` sends `PATCH /:id/status`; it must call one endpoint for each action (`accepted` -> `/accept`, `packing` -> `/pack`, `shipped` -> `/ship`, `delivered` -> `/deliver`).
 
+### COD payment confirmation (P6-T03)
+The learner accepted both proposals (marked below). At their request the mentor wrote the code. Design: `docs/design/order-state-machine.md`, section 2, P1. Sources through Context7: Mongoose docs ("How to Use `findOneAndUpdate()`"; "Transactions"). The pages are the current docs; Mongoose 9.12.3 is installed.
+
+**`POST /api/v1/admin/orders/:id/mark-paid` (admin and order operator)**
+- A separate action, not a part of `/deliver`: decided in P1-T09. Answer: `200 { order }`, the shape of `GET /admin/orders/:id`.
+- No body: who confirmed comes from the token, and the time from the server. It means the whole `total` was received; part of the amount cannot be recorded.
+
+**`markOrderPaid(actor, orderId)`**
+- One update with three conditions in its filter: `delivered`, `cod`, payment `pending`. A second click matches nothing, so the first `paidAt` is never replaced. `getAllowedActions` checks the same three, but only as advice for the screen.
+- Not `moveOrder`: the order itself does not move, so `status` and `statusHistory` stay as they are.
+- The update and its audit entry (`order.payment_status_changed`) are one transaction, as in P6-T02.
+- No new scenario in `scripts/check-race.js`: the guard is the same idea that Scenario C proves.
+
+**A refused payment has its own message (`explainRefusedPayment`).** *Accepted by the learner.* An order that is already paid says so; any other one gets its status label. Both are `409`. Rejected: adding the payment to `explainRefusedChange` (cancelling and `moveOrder` share it, so packing a paid order could answer "already paid", which is not the reason); leaving it as it was ("Delivered" does not explain a refusal).
+
+**No way back from `paid`.** *Accepted by the learner.* **Known gap:** a payment confirmed on the wrong order stays `paid`, and the sales report will count it. The audit log says who did it and when. Rejected for now: an endpoint that returns it to `pending` (it could also erase a real payment, so it would need a required reason, probably admin only, and its own audit).
+
+**Who sees what:** `paidAt` is in `toCustomerOrder` (so staff see it too); `paymentConfirmedBy` is a staff id, so it is only in `toStaffOrder`.
+
+**Verification**
+- Mentor: ESLint and Prettier clean; 19 checks over HTTP through the real app, on in-memory data. **Not run against Atlas.**
+- Learner: nothing confirmed in Postman yet.
+
+**Impact on other tasks**
+- **P6-T05:** one more endpoint for the permissions table.
+- **P7-T02 (report):** choose which date an order counts on: `createdAt`, `shipment.deliveredAt` or `paidAt`. No index covers `paidAt`.
+- **P7-T04 (returns):** a refund never changes `paymentStatus`; it lives on the ReturnRequest.
+
 ## Open (the learner decides during `/plan-task`)
 - Nothing open now.
 - Subfolders inside `catalog` (promised for the end of Phase 3, P3-T04): it now has 26 files. The mentor suggests staying flat, since the file prefix already gives every file one obvious home.

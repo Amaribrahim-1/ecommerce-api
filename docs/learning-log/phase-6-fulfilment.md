@@ -127,3 +127,49 @@ The learner accepted the five decisions, then asked the mentor to write the code
 - P6-T03: the same "change it **if** it is still X", with three conditions.
 - P6-T04: only a small function next to `cancelMyOrder` is left.
 - P7-T04: the return window starts at `shipment.deliveredAt`.
+
+## 2026-12-30 - P6-T03 COD payment confirmation
+
+The learner accepted the two decisions, then asked the mentor to write the code and explain every piece. Decisions: `docs/02-decisions.md`, "COD payment confirmation (P6-T03)".
+
+**The whole task in one story**
+- Mona paid the courier in cash. The order is `delivered`, but the money is still in the courier's pocket, so `paymentStatus` is `pending`.
+- In the evening the courier hands over the cash, and Karim presses "confirm payment": `POST /admin/orders/:id/mark-paid`.
+- The order has two separate states: the **journey** (`status`) and the **money** (`paymentStatus`). This is the first time the money moves alone.
+
+**The heart of the task: read the update as a sentence**
+- "Find this order **only if** it is delivered, is cash, and is not paid yet, and make it paid, with when and by whom."
+
+**Questions the learner asked**
+
+| Question | Answer |
+|---|---|
+| Where in the code is it decided who sees `paidAt` and `paymentConfirmedBy`? | In `toCustomerOrder` (`paidAt`) and `toStaffOrder` (`paymentConfirmedBy`). They choose what leaves the server; a field that is in neither is saved but never shown |
+| Where are those two inside `markOrderPaid`? | Not directly. Its last line calls `getOrder`, which calls `toStaffOrder`, which calls `toCustomerOrder`. `markOrderPaid` saves; the other two choose what to show |
+
+**The question from the explanation:** why repeat the three conditions of `getAllowedActions` in the filter? Because `allowedActions` only tells the screen which buttons to show. Two people can both see the button; only the filter lets one of them win.
+
+**Traps**
+- An update that matches nothing gives `null`, not an error. Without the `throw`, a second click writes an audit entry for a payment that did not happen.
+- `moveOrder` is the wrong tool here: it changes `status` and adds a line to the history.
+- A shared error message can be true and still not help: "Delivered" does not tell Karim that the order is already paid.
+
+**How it is built, file by file**
+1. `order.model.js`: `paidAt`, `paymentConfirmedBy`.
+2. `order.service.js`: `markOrderPaid`, `explainRefusedPayment`, and one field in each of `toCustomerOrder` and `toStaffOrder`.
+3. `order.controller.js`, `order.admin.routes.js`: one of each.
+
+**Review (`/review-task`, 2026-12-30): "Ready"**
+- No bug found. The mentor reviewed the mentor's own code, so the checks below matter more than usual.
+- Improved: `paidAt` now stands next to the other payment fields in the answer; the state machine document says what was built and names the new known gap.
+
+**Verification**
+- Mentor: ESLint and Prettier clean; 19 checks over HTTP on in-memory data only, **not** on Atlas.
+- Learner still to confirm in Postman: a `shipped` order -> `409`; a `delivered` one -> `200` with `paidAt`; the same request again -> `409`, with `paidAt` unchanged and one payment entry in the audit log; the customer does not see `paymentConfirmedBy`; `401` and `403`.
+
+**Concepts to study:** separating payment state from order state; idempotent operations. Then write `markOrderPaid` again without looking.
+
+**Open question for the learner:** a second click gets `409`, not `200`. The data is safe either way. What does Karim learn from the `409` that a `200` would hide?
+
+**Impact on other tasks**
+- P7-T02: decide which date an order counts on.

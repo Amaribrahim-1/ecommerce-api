@@ -134,6 +134,8 @@ stateDiagram-v2
 
 `paid` and `voided` are final. There is no endpoint that sets `voided` directly.
 
+As built in P6-T03: P1 is `markOrderPaid` in `order.service.js`. The update and its audit entry are one transaction. P2 is part of `cancelOrder` (P5-T05).
+
 ### Decision: separate "confirm payment" action, not automatic on `delivered`
 P6-T03 asked to choose. Chosen: **a separate action** (`POST /api/v1/admin/orders/:id/mark-paid`), allowed only after `delivered`.
 
@@ -167,4 +169,5 @@ This is the base for P6-T02 (transitions), P5-T05 / P6-T04 (cancellation) and P6
 - Endpoint shape for transitions: decided in P6-T02, one route per action. The table above stays the single source of truth; its forward moves (T1 to T4) are in code once, `NEXT_ORDER_STATUS` in `order.constants.js`, used by `moveOrder` and by `allowedActions`.
 - Whether a plain transition (T1 to T4) writes its audit entry in a transaction with the status update: decided in P6-T02, yes, so a status change never exists without its audit entry.
 - Known gap, accepted for the MVP (P6-T02): a wrong carrier or tracking note cannot be corrected after `shipped`.
+- Known gap, accepted for the MVP (P6-T03): a payment confirmed on the wrong order cannot be undone, because `paid` is final.
 - Known gap, accepted for the MVP: a COD customer who refuses the parcel at the door has no path (`shipped` cannot be cancelled). A future `delivery_failed` state (with restock) is the usual answer; it is not in the brief's status list, so it waits until after the MVP.
