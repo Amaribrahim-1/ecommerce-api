@@ -113,6 +113,19 @@ export const cancelMyOrderSchema = z.object({
   reason: optionalText('Reason', ORDER_CANCEL_REASON_MAX),
 });
 
+// POST /admin/orders/:id/cancel. Unlike the customer's, the reason is required:
+// the customer reads it, and must be told why the store cancelled. trim() comes
+// first, so only spaces counts as empty. No longer minimum: length does not make
+// a reason clear.
+export const cancelOrderSchema = z.object({
+  reason: requiredString('Reason')
+    .trim()
+    .min(1, { error: 'Reason cannot be empty' })
+    .max(ORDER_CANCEL_REASON_MAX, {
+      error: `Reason must be at most ${ORDER_CANCEL_REASON_MAX} characters long`,
+    }),
+});
+
 // POST /admin/orders/:id/ship. Both are optional, so a request without a body is
 // fine. Unknown keys (status, shippedAt, ...) are stripped: the server sets the
 // status and the time.

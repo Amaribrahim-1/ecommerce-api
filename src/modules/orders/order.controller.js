@@ -3,6 +3,7 @@ import { sendSuccess } from '../../common/http/sendSuccess.js';
 import {
   acceptOrder,
   cancelMyOrder,
+  cancelOrderAsStaff,
   deliverOrder,
   getMyOrder,
   getOrder,
@@ -105,5 +106,16 @@ export const deliverOrderController = async (req, res) => {
 // body: who confirmed it comes from the token, and the time from the server.
 export const markOrderPaidController = async (req, res) => {
   const order = await markOrderPaid(req.currentUser, req.validated.params.id);
+  sendSuccess(res, 200, { order });
+};
+
+// POST /admin/orders/:id/cancel: pending, accepted or packing -> cancelled. The
+// body holds only the reason; who cancelled comes from the token.
+export const cancelOrderController = async (req, res) => {
+  const order = await cancelOrderAsStaff(
+    req.currentUser,
+    req.validated.params.id,
+    req.validated.body.reason,
+  );
   sendSuccess(res, 200, { order });
 };

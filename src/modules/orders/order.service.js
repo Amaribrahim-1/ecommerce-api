@@ -226,8 +226,8 @@ const explainRefusedChange = async (orderFilter, session) => {
 
 // Cancels one order, for whoever may do it. It knows nothing about roles: the
 // caller says which order (orderFilter) and from which statuses
-// (allowedStatuses). cancelMyOrder is the customer's; staff get their own small
-// function next to it (P6-T04).
+// (allowedStatuses). The callers are cancelMyOrder (the customer) and
+// cancelOrderAsStaff.
 // Everything is saved together or not at all; same rules as placeOrder.
 // actor: who cancels, written on the order and in the audit log.
 // Returns the order document after the change; the caller shapes the answer.
@@ -455,6 +455,23 @@ export const getOrder = async (orderId) => {
   if (!order) throw new AppError('Order not found', 404);
 
   return toStaffOrder(order);
+};
+
+// POST /admin/orders/:id/cancel. The staff's rules for cancelOrder: any
+// customer's order (the id alone), and from packing too, until it is shipped.
+// Every unit goes back to the stock, a damaged one included: it is taken out
+// afterwards with a stock adjustment (reason: damaged).
+// actor: the staff member. reason: always there (cancelOrderSchema).
+export const cancelOrderAsStaff = async (actor, orderId, reason) => {
+  await cancelOrder(
+    actor,
+    { _id: orderId },
+    { allowedStatuses: CANCELLABLE_STATUSES, reason },
+  );
+
+  // Not the order cancelOrder returns: its userId is only an id, and staff need
+  // the customer's name and contact. After the transaction, as in moveOrder.
+  return getOrder(orderId);
 };
 
 // Moves one order a single step forward. fromStatus is the status the order must

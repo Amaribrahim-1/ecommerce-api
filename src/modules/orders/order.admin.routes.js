@@ -5,6 +5,7 @@ import { idParamsSchema } from '../../common/validators/objectIdSchema.js';
 import { authenticate, authorize } from '../auth/auth.middleware.js';
 import {
   acceptOrderController,
+  cancelOrderController,
   deliverOrderController,
   getOrderController,
   listOrdersController,
@@ -12,7 +13,11 @@ import {
   packOrderController,
   shipOrderController,
 } from './order.controller.js';
-import { listOrdersQuerySchema, shipOrderSchema } from './order.validation.js';
+import {
+  cancelOrderSchema,
+  listOrdersQuerySchema,
+  shipOrderSchema,
+} from './order.validation.js';
 
 // The orders of every customer, mounted at /api/v1/admin/orders. There is no
 // ownership check here, unlike in order.me.routes.js: the role is the only thing
@@ -71,4 +76,12 @@ orderAdminRouter.post(
   '/:id/mark-paid',
   validation({ params: idParamsSchema }),
   markOrderPaidController,
+);
+
+// The way out of the journey, until the order is shipped. Same order of checks;
+// 400 also = no reason, 409 = already shipped, delivered or cancelled.
+orderAdminRouter.post(
+  '/:id/cancel',
+  validation({ params: idParamsSchema, body: cancelOrderSchema }),
+  cancelOrderController,
 );
