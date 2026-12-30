@@ -227,3 +227,64 @@ The learner accepted the two decisions, then asked the mentor to write the code 
 **Impact on other tasks**
 - P6-T05: one more endpoint for the table.
 - P7-T01: the cancellation email is sent after `cancelOrder` returns, never inside.
+
+## 2026-12-30 - P6-T05 Permissions matrix and role walkthrough
+
+The learner accepted the first three proposals, then asked the mentor to do the whole task and explain it from zero. Decisions: `docs/02-decisions.md`, "Permissions matrix and role check (P6-T05)". The table: `docs/design/permissions-matrix.md`.
+
+**The whole task in one story**
+- Four kinds of people use the store: the admin, Sara (catalog manager), Karim (order operator) and Mona (customer).
+- Sara does not see a "Coupons" button. But she can open Postman and send the request herself. The button is not the lock; the server is.
+- We put a lock on every endpoint, one task at a time, during five phases. Nobody had ever checked all 59 doors in one go. This task does that. It adds no feature.
+
+**The heart of the task: three questions, three answers**
+
+| Question | Example | Refusal | Code |
+|---|---|---|---|
+| Who are you? | no token | `401` | `authenticate` |
+| May your role do this? | Sara asks for the coupons | `403` | `authorize` |
+| Is this thing yours? | Mona opens Ali's order | `404` | the service, in the query |
+
+- The first two can be read in the routes file. The third cannot: Mona and Ali are both customers, so `authorize` lets both in. Only `userId` in the filter separates them.
+- Why `404` and not `403` for the third: `403` would tell Mona "this order exists, but it is not yours".
+
+**What was built**
+1. **The table.** One row for each endpoint, one column for each caller, plus the ownership rule. It was filled from the decisions and then compared with the code. Copied from the code, it would agree with the code even where the code is wrong.
+2. **The Postman collection** (`postman/`), in four folders:
+
+| Folder | What it proves |
+|---|---|
+| 1. Setup | makes an account for each role, and a second customer |
+| 2. Every endpoint, every role | the table is true: each request is sent five times, once for each caller |
+| 3. Ownership | customer B cannot reach A's things, A can, and nothing of A changed |
+| 4. Real work of every role | the allowed roles really do their job (`200` / `201`) |
+
+**How one request is checked five times:** the request has no token. After the answer comes, a script on the folder sends the same request again with each token, and compares every status with the line `none=401 customer=403 ...` written in that request.
+
+**Traps**
+- In folder 2 a `404` or `400` can mean "allowed": the caller passed the guard, and then the id did not exist or the body was empty. It is done like this so that the check changes no data.
+- The admin is not allowed everywhere: `403` on the cart, the addresses and the checkout is correct.
+- `user.routes.js` and `auth.routes.js` put the guard on every route by hand; the other files set it once with `router.use`. A forgotten guard is most likely in those two.
+- Some ids are in the body, not in the URL: `addressId` in the quote and in the order. They need an ownership check too.
+
+**Review (`/review-task`, 2026-12-30): "Ready" after two fixes**
+- **A test that only expects a refusal can pass for the wrong reason.** B got `404` on A's address, as expected. But nothing showed that A herself can change it. With an update that answers `404` to everybody, the collection still passed, 494 of 494. The same was true for changing and removing a cart item. Folder 3d now sends the same requests as their owner.
+- **The table said the token is always checked first.** Broken JSON (`400`) and a body that is too large (`413`) are refused before it, because `express.json()` runs before every route. That is safe; only the text was wrong.
+- No mismatch between the decisions and the code, so no application code changed.
+
+**Verification**
+- Mentor: on a temporary local MongoDB with real transactions, 502 checks pass, also on a second run and when Cairo already has a zone. Six faults put in on purpose were all caught. **Not** on Atlas, and not in the Postman app.
+- Learner still to confirm: import the two files, fill in the three values, run the whole collection. The steps are in the matrix, "How to check it".
+
+**Concepts to study**
+- **RBAC** (role-based access control): permissions are given to a role, not to a person.
+- **Defense in depth:** several locks one after the other, so one mistake does not open everything.
+- **IDOR** (insecure direct object reference): the name of the hole when question 3 is forgotten. Changing an id in the URL shows someone else's data.
+- **Positive and negative tests:** "the wrong one is refused" means little without "the right one gets in".
+
+**Open questions for the learner**
+- Someone removes `userId` from the filter in `getMyOrder`. Which of the three questions is gone? Does `authorize` help?
+- Someone removes `authorize` from the coupons file. What can Mona do now, and which folder shows it?
+
+**Impact on other tasks**
+- Phases 7 and 8: a new endpoint adds its row to the table and its request to the collection, in the same task.

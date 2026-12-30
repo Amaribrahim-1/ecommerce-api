@@ -1255,6 +1255,34 @@ The learner accepted both proposals (marked below). At their request the mentor 
 - **P6-T05:** one more endpoint for the permissions table.
 - **P7-T01 (emails):** staff and customer both cancel through `cancelOrder`; send after it returns. `cancelledByRole` says who did it, and the reason can go in the email.
 
+### Permissions matrix and role check (P6-T05)
+The learner accepted the first three proposals (marked below). At their request the mentor did the whole task. Sources through Context7: Postman Learning Center ("Intro to scripts": run order; "Test collections and folders"; `pm.sendRequest`; `pm.test` with `done`; "Variable scopes"). No application code changed.
+
+**`docs/design/permissions-matrix.md`: every endpoint, all five callers, and the ownership rule.** 59 endpoints today.
+- **Filled from the decisions, then compared with the code (accepted proposal).** Rejected: copying it from the routes files. It would always agree with the code, even where the code is wrong.
+- **A task that adds an endpoint adds its row, and its request in the collection, in the same task (accepted proposal).** Rejected: one update at the end (P7-T06); the table would be wrong during all of Phase 7, and people would trust it.
+- The learner accepted that the mentor writes the rows and the learner fills them, then asked the mentor to do all of it.
+
+**The check is a Postman collection in `postman/`, made to be imported.** Automated tests are still deferred; this runs in the tool the project already uses.
+- **One request for each endpoint, and a script on the folder that repeats it with the token of every role.** Rejected: one request for each caller (295 requests to keep right by hand); a data file with one row for each role (the setup would run again for every row).
+- **Every endpoint, not one for each group** as the task asks: with the script, the extra cost is one request each.
+- **A request that would change data uses an unknown id or an empty body.** `404` or `400` then means "the guard let the caller in", and nothing is written. An unknown route is a `404` too, so its message is refused. The real `200` / `201` answers are in the other folders.
+- **Another customer's id must get the same answer as an unknown id,** message included, or the difference would say that the id exists.
+- **Every ownership refusal is also sent as the owner, who must get `200`** (folder 3d, added in the review). Without it, an endpoint that answers `404` to everybody passes the ownership check.
+- Tokens are kept in the environment, never in the collection, so the collection can be exported safely.
+
+**Result: no mismatch between the decisions and the code.**
+
+**Verification**
+- Mentor: the matrix against the live Express routers (59 = 59, none missing or extra). The collection with newman against the real app and a temporary local MongoDB 8 replica set, so with real transactions: every test passes, also on a second run and when a zone for Cairo already exists. Nine faults put into copies of the code (an open guard, a missing guard, a closed guard, a renamed route, no owner in the query, a role taken from the body) were all caught. **Not run against Atlas, nor in the Postman app.**
+- Mentor, in the review: run again from the start with the same kind of database, 502 checks pass. Six faults were caught, two of them (an address or cart update that always answers `404`) only because of folder 3d.
+- Learner: the run in Postman is still to be confirmed.
+
+**Impact on other tasks**
+- **Phase 7 and 8:** every new endpoint adds its row and its request.
+- **P7-T05 (seed):** the collection creates its own four accounts and does not need the seed.
+- **P7-T06:** `postman/` exists; the main collection goes next to it.
+
 ## Open (the learner decides during `/plan-task`)
 - Nothing open now.
 - Subfolders inside `catalog` (promised for the end of Phase 3, P3-T04): it now has 26 files. The mentor suggests staying flat, since the file prefix already gives every file one obvious home.
