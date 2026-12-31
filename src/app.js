@@ -32,6 +32,9 @@ app.use(
     origin: config.cors.origins.includes('*') ? '*' : config.cors.origins,
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'],
     allowedHeaders: ['Content-Type', 'Authorization'],
+    // A browser hides other response headers from the page unless they are
+    // listed here. The rate limiters send Retry-After with a 429.
+    exposedHeaders: ['Retry-After'],
     maxAge: 600,
   }),
 );
