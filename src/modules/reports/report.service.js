@@ -2,10 +2,37 @@ import { Product } from '../catalog/product.model.js';
 import { Variant } from '../catalog/variant.model.js';
 import { ORDER_STATUSES, PAYMENT_STATUSES } from '../orders/order.constants.js';
 import { Order } from '../orders/order.model.js';
+import { REFUND_STATUSES } from '../returns/returnRequest.constants.js';
+import { ReturnRequest } from '../returns/returnRequest.model.js';
 
 // Adds up one field of the groups below. No groups = 0.
 const sumOf = (groups, field) =>
   groups.reduce((sum, group) => sum + group[field], 0);
+
+// The money given back for returns of the orders placed in the range. Only a
+// confirmed refund: until then the money is still with the store.
+const sumRefunds = async (from, to) => {
+  const [result] = await ReturnRequest.aggregate([
+    { $match: { refundStatus: REFUND_STATUSES.REFUNDED_MANUALLY } },
+    {
+      $lookup: {
+        from: Order.collection.name,
+        localField: 'orderId',
+        foreignField: '_id',
+        pipeline: [
+          { $match: { createdAt: { $gte: from, $lte: to } } },
+          { $project: { _id: 1 } },
+        ],
+        as: 'order',
+      },
+    },
+    { $match: { order: { $ne: [] } } },
+    // $sum ignores a request without the field (made before it existed).
+    { $group: { _id: null, total: { $sum: '$refundAmount' } } },
+  ]);
+
+  return result?.total ?? 0;
+};
 
 // The sales of the orders placed from `from` to `to`, both ends included, as in
 // the order queue. An order belongs to the moment it was placed (createdAt),
@@ -54,7 +81,9 @@ export const getSalesReport = async ({ from, to }) => {
       _id.status === ORDER_STATUSES.DELIVERED &&
       _id.paymentStatus === PAYMENT_STATUSES.PAID,
   );
-  const revenue = sumOf(paidGroups, 'total');
+  const refunded = await sumRefunds(from, to);
+  // What was collected, less what was given back.
+  const revenue = sumOf(paidGroups, 'total') - refunded;
   const paidOrders = sumOf(paidGroups, 'orders');
 
   // A cancelled order gave no discount: its coupon use was returned. Orders still
@@ -68,6 +97,7 @@ export const getSalesReport = async ({ from, to }) => {
     from,
     to,
     revenue,
+    refunded,
     paidOrders,
     // Of the paid orders, so it always goes with revenue. Rounded, because half a
     // piaster does not exist. 0 without paid orders: 0 / 0 is NaN, and JSON would

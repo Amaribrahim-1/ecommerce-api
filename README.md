@@ -251,12 +251,14 @@ A request passes through **route → validation → controller → service → m
 - A parcel that the customer refuses has no path: a shipped order can only become delivered.
 - The carrier and tracking note cannot be corrected after shipping, and "mark as paid" cannot be undone.
 - An approved return can only become received. If the customer never sends the item back, the request stays open.
-- Received items do not go back into stock by themselves: staff add them with a stock adjustment.
+- A variant that was deleted gets no stock back when its return is received.
 - A refund can be confirmed only after the order is marked as paid, and it cannot be undone.
-- The API records that a refund was made, but not the amount, and it moves no money. Refunded orders still count in the sales report.
+- The API records a refund and its amount, but it moves no money: staff give it back by hand. The delivery fee is not refunded.
 
 **Accounts**
 
+- Registering with an email that has an account says so, which tells a stranger the account exists. Hiding it needs email verification.
+- A customer who becomes staff keeps their orders, but cannot see or cancel them while staff. Give a staff member a separate email.
 - Two admins who demote each other at the same moment can leave the store with no admin. `npm run seed:admin` creates one again, with an email that has no account yet.
 - Several requests at the same moment can pass the limit of 10 addresses, or save two default addresses.
 

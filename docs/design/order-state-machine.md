@@ -156,7 +156,7 @@ This matches the decision "COD becomes `paid` at `delivered`, set by an order op
 
 ## 3. Return requests (P7-T04)
 
-A return request belongs to a delivered order and has **two states of its own**, for the same reason as the order: where the goods are (`status`) and where the money is (`refundStatus`). Nothing here changes the order: it stays `delivered`, its `paymentStatus` stays as it was, and the sales report still counts it.
+A return request belongs to a delivered order and has **two states of its own**, for the same reason as the order: where the goods are (`status`) and where the money is (`refundStatus`). Nothing here changes the order: it stays `delivered` and its `paymentStatus` stays as it was. The sales report takes a confirmed refund off the revenue.
 
 ### Return status: the goods
 ```mermaid
@@ -187,7 +187,7 @@ Every row also appends one `statusHistory` entry `{ status, at, by, byRole }`.
 
 - `rejected` and `received` are final, but the customer may send a **new** request for the same order while the window is open. The units of a rejected request can be asked for again.
 - R0 is one insert, so it has no transaction. Two unique indexes refuse the second of two requests sent together (`data-model.md`, ReturnRequest). R1 to R3 are one conditional update each, with their audit entries in the same transaction.
-- **The stock does not change**, not even at `received`: a person looks at the item, and a catalog manager or an admin puts it back with a stock adjustment.
+- **At `received` the items go back into stock** (one stock audit entry per variant, reason `return_received`), unless staff send `restock: false` for items that cannot be sold. No other step changes the stock.
 
 ### Refund status: the money
 ```mermaid

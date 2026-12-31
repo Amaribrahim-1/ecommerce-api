@@ -48,7 +48,7 @@ Append-only record of who changed what and when.
 | entityType | String enum | required; the model name: `User` (P2-T10), `Product` (P3-T02), `Variant` (P3-T04), `ShippingZone` (P4-T01), `Coupon` (P4-T04), `Order` (P5-T05), `ReturnRequest` (P7-T04) |
 | entityId | ObjectId | required |
 | before, after | Mixed | old and new values (only the changed fields) |
-| reason | String enum | `STOCK_REASONS` (P3-T05): `initial_stock`, `restock`, `damaged`, `lost`, `correction` (staff may send these: `MANUAL_STOCK_REASONS`), `order_placed` (P5-T02) and `order_cancelled` (P5-T05) (written by order code only). Required when `action` is `variant.stock_adjusted`, absent otherwise |
+| reason | String enum | `STOCK_REASONS` (P3-T05): `initial_stock`, `restock`, `damaged`, `lost`, `correction` (staff may send these: `MANUAL_STOCK_REASONS`), `order_placed` (P5-T02), `order_cancelled` (P5-T05) and `return_received` (written by order and return code only). Required when `action` is `variant.stock_adjusted`, absent otherwise |
 | note | String | optional free text from staff, at most 500 (`AUDIT_NOTE_MAX`), added in P3-T05 |
 | meta | Mixed | small extra context, for example `{ change: -2 }` (P3-T05), or `{ change, orderId }` for a stock change caused by an order (P5-T02) |
 | createdAt | Date | automatic; no `updatedAt` (an entry is never updated) |
@@ -198,6 +198,8 @@ Mongoose: mark snapshot fields `immutable: true` (documented: an immutable path 
 | status | String enum | `requested`, `approved`, `rejected`, `received` (default `requested`): where the goods are |
 | rejectionReason | String | at most 500 characters; written by staff; required with `rejected` (Zod), absent otherwise |
 | refundStatus | String enum | `not_required`, `pending`, `refunded_manually` (default `not_required`): where the money is, **separate** from `status` |
+| refundAmount | Number | piasters; item prices minus their share of the discount, without the delivery fee; set at creation, immutable |
+| restocked | Boolean | set at `received`: did the items go back into stock |
 | statusHistory | [{ status, at, by, byRole }] | embedded, append-only, at least 1; `by` refs User, `byRole` is a snapshot. For `status` only: who confirmed a refund, and when, is in the audit log |
 
 The moves of `status` and `refundStatus`, and who makes them: `order-state-machine.md`, section 3.

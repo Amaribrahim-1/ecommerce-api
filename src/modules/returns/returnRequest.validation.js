@@ -83,6 +83,9 @@ export const updateReturnRequestSchema = z
         error: `Rejection reason must be at most ${RETURN_REJECTION_REASON_MAX} characters long`,
       })
       .optional(),
+    // Only with received: do the items go back on sale? Left out = true. false
+    // for items that came back damaged.
+    restock: z.boolean({ error: 'restock must be true or false' }).optional(),
     // pending is not a choice: it comes by itself when the items are received.
     refundStatus: z
       .literal(REFUND_STATUSES.REFUNDED_MANUALLY, {
@@ -113,4 +116,9 @@ export const updateReturnRequestSchema = z
       error: 'Rejection reason is only for a rejected request',
       path: ['rejectionReason'],
     },
+  )
+  .refine(
+    ({ status, restock }) =>
+      status === RETURN_STATUSES.RECEIVED || restock === undefined,
+    { error: 'restock is only for received items', path: ['restock'] },
   );

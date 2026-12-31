@@ -5,6 +5,8 @@ import {
   AUDIT_ENTITY_TYPES,
 } from '../audit/auditLog.constants.js';
 import { recordAudit } from '../audit/auditLog.service.js';
+import { STOCK_REASONS } from '../audit/auditLog.constants.js';
+import { returnOrderedStock } from '../catalog/stockAdjustment.service.js';
 import { ORDER_STATUSES } from '../orders/order.constants.js';
 import {
   findPaymentStatuses,
@@ -48,6 +50,9 @@ const toCustomerReturnRequest = (returnRequest) => ({
   rejectionReason: returnRequest.rejectionReason,
   refundStatus: returnRequest.refundStatus,
   refundStatusLabel: REFUND_STATUS_LABELS[returnRequest.refundStatus],
+  refundAmount: returnRequest.refundAmount,
+  // Absent until the items are received.
+  restocked: returnRequest.restocked,
   statusHistory: returnRequest.statusHistory.map(toHistoryEntry),
   createdAt: returnRequest.createdAt,
   updatedAt: returnRequest.updatedAt,
@@ -170,6 +175,21 @@ const ensureUnitsLeft = (order, items, previousRequests) => {
 const createOpenRequestError = () =>
   new AppError('This order already has an open return request', 409);
 
+// The money these items cost the customer: their price minus their share of the
+// discount. Rounded down, so several returns of one order never add up to more
+// than was paid. The delivery fee is not given back.
+const calculateRefundAmount = (order, items) => {
+  const value = items.reduce(
+    (sum, { variantId, quantity }) =>
+      sum + findOrderLine(order, variantId).unitPrice * quantity,
+    0,
+  );
+
+  return Math.floor(
+    (value * (order.subtotal - order.discount)) / order.subtotal,
+  );
+};
+
 // The number of the next request of an order. One more than the highest, not the
 // count: if a request is ever deleted by hand in the database, the count would
 // give a number that is taken, and this order could never be returned again.
@@ -221,6 +241,7 @@ export const requestReturn = async (user, orderId, { items, reason }) => {
         return { variantId, sku, title, size, color, quantity };
       }),
       reason,
+      refundAmount: calculateRefundAmount(order, items),
       statusHistory: [
         { status: RETURN_STATUSES.REQUESTED, by: user._id, byRole: user.role },
       ],
@@ -299,17 +320,18 @@ const explainRefusedChange = async (returnRequestId, getMessage, session) => {
 };
 
 // Moves the goods one step: requested -> approved or rejected, and
-// approved -> received. rejectionReason: only with rejected (Zod checked it).
+// approved -> received. rejectionReason: only with rejected, restock: only with
+// received (Zod checked both).
 // The change and its audit entries are saved together or not at all; same rules
 // as placeOrder.
 const moveReturnRequest = async (
   actor,
   returnRequestId,
-  { status: toStatus, rejectionReason },
+  { status: toStatus, rejectionReason, restock = true },
 ) => {
   const fromStatus = PREVIOUS_RETURN_STATUS[toStatus];
-  // The items are back, so now the store owes the money. Not the stock: whether
-  // they can be sold again is decided by a person, with a stock adjustment.
+  // The items are back, so now the store owes the money. They go back on sale
+  // too, unless the staff member says they cannot be sold (restock: false).
   const isReceived = toStatus === RETURN_STATUSES.RECEIVED;
 
   return mongoose.connection.transaction(async (session) => {
@@ -323,7 +345,10 @@ const moveReturnRequest = async (
           status: toStatus,
           // Mongoose drops undefined from an update, so nothing empty is stored.
           rejectionReason,
-          ...(isReceived && { refundStatus: REFUND_STATUSES.PENDING }),
+          ...(isReceived && {
+            refundStatus: REFUND_STATUSES.PENDING,
+            restocked: restock,
+          }),
         },
         $push: {
           statusHistory: {
@@ -374,6 +399,23 @@ const moveReturnRequest = async (
       );
     }
 
+    // One write after the other on one session, as in cancelOrder. The filter
+    // above lets a request become received only once, so never twice back.
+    if (isReceived && restock) {
+      for (const { variantId, quantity } of returnRequest.items) {
+        await returnOrderedStock(
+          actor,
+          {
+            variantId,
+            quantity,
+            orderId: returnRequest.orderId,
+            reason: STOCK_REASONS.RETURN_RECEIVED,
+          },
+          { session },
+        );
+      }
+    }
+
     return returnRequest;
   });
 };
@@ -415,7 +457,10 @@ const confirmRefund = async (actor, returnRequestId) =>
         entityType: AUDIT_ENTITY_TYPES.RETURN_REQUEST,
         entityId: returnRequest._id,
         before: { refundStatus: REFUND_STATUSES.PENDING },
-        after: { refundStatus: REFUND_STATUSES.REFUNDED_MANUALLY },
+        after: {
+          refundStatus: REFUND_STATUSES.REFUNDED_MANUALLY,
+          refundAmount: returnRequest.refundAmount,
+        },
       },
       { session },
     );

@@ -1502,6 +1502,14 @@ Asked for by the frontend (its `docs/api-gaps.md`). All are additions: nothing w
 - **Staff return requests** carry `orderPaymentStatus`.
 - **Not done:** an error `code` on `409` answers (it touches most services and no screen is broken without it), and a color on product images.
 
+## Returns: stock and money (after the learner's manual test)
+*Asked for by the learner; written by the mentor.* This replaces the two P7-T04 rules that a received item does not go back into stock and that no refund amount is recorded.
+
+- **Received** puts the items back into stock (ledger reason `return_received`), unless staff send `restock: false` for items that cannot be sold.
+- **`refundAmount`** is stored when the request is made: item prices minus their share of the coupon discount, rounded down, without the delivery fee.
+- **Sales report:** `refunded` is the sum of the confirmed refunds of the orders in the range, and `revenue` is what was collected minus it. `averageOrderValue` follows `revenue`.
+- **Kept as they are:** register says that an email is taken, and an admin may make a customer with orders a staff member. Both are under "Known limitations" in the README.
+
 ## Open (the learner decides during `/plan-task`)
 - **The server accepts requests before the unique indexes exist on a brand-new database (P7-T05).** Measured: 0.1 seconds when idle, up to 2.8 under load. In that time two open return requests of one order were both accepted, and with such a duplicate the index is never built, without any message. A database that already has its indexes is not affected. The seed waits for them. The mentor suggests that the server waits too, before it starts to listen, and logs an index that fails.
 - **The server listens on `localhost` only** (`src/server.js`). Fine for now, but it must change before a deploy.

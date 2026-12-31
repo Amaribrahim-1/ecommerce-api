@@ -59,6 +59,7 @@ export const STOCK_REASONS = Object.freeze({
   ...MANUAL_STOCK_REASONS,
   ORDER_PLACED: 'order_placed',
   ORDER_CANCELLED: 'order_cancelled',
+  RETURN_RECEIVED: 'return_received',
 });
 
 // Longest free-text note a staff member can attach to an entry. Shared by the

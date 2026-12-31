@@ -123,6 +123,18 @@ const returnRequestSchema = new mongoose.Schema(
     },
     // Written by staff for the customer. Absent unless the request is rejected.
     rejectionReason: { type: String, maxlength: RETURN_REJECTION_REASON_MAX },
+    // What the store gives back for these items, in piasters: their price minus
+    // their share of the coupon discount, without the delivery fee. Set when the
+    // request is made; the prices of an order never change. Not required, so a
+    // request made before this field existed can still be moved.
+    refundAmount: {
+      type: Number,
+      immutable: true,
+      min: 0,
+      validate: wholeNumber('Refund amount'),
+    },
+    // Set when the items are received: did they go back into stock?
+    restocked: { type: Boolean },
     refundStatus: {
       type: String,
       required: true,

@@ -182,17 +182,17 @@ export const takeOrderedStock = async (
   return { isTaken: true, availableQuantity: null };
 };
 
-// Puts the units of one line of a cancelled order back, and writes its ledger
-// entry: the reverse of takeOrderedStock.
+// Puts the units of one line of an order back (cancelled, or returned), and
+// writes its ledger entry: the reverse of takeOrderedStock.
 // $inc, so MongoDB does the adding: a sale at the same moment is never lost.
-// Nothing here stops a second return. cancelOrder does: an order can become
-// cancelled only once, and this runs only after that.
+// Nothing here stops a second time. The callers do: an order can become
+// cancelled only once, and a return received only once.
 // A hidden variant gets its units back too: they are still on the shelf.
-// actor: who cancelled the order.
+// actor: the staff member or customer who caused it.
 // session is required: the stock and the order change together or not at all.
 export const returnOrderedStock = async (
   actor,
-  { variantId, quantity, orderId },
+  { variantId, quantity, orderId, reason = STOCK_REASONS.ORDER_CANCELLED },
   { session },
 ) => {
   const variant = await Variant.findOneAndUpdate(
@@ -207,7 +207,7 @@ export const returnOrderedStock = async (
   await recordStockChange(
     actor,
     variant,
-    { change: quantity, reason: STOCK_REASONS.ORDER_CANCELLED, orderId },
+    { change: quantity, reason, orderId },
     { session },
   );
 };
