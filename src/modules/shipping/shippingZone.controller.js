@@ -4,6 +4,7 @@ import {
   createShippingZone,
   deleteShippingZone,
   getShippingZone,
+  listDeliveryGovernorates,
   listShippingZones,
   updateShippingZone,
 } from './shippingZone.service.js';
@@ -26,6 +27,12 @@ export const listShippingZonesController = async (req, res) => {
   const meta = buildPaginationMeta({ ...req.validated.query, total });
 
   sendSuccess(res, 200, { shippingZones }, meta);
+};
+
+// GET /delivery-governorates. Public (shippingZone.routes.js).
+export const listDeliveryGovernoratesController = async (req, res) => {
+  const governorates = await listDeliveryGovernorates();
+  sendSuccess(res, 200, { governorates });
 };
 
 export const getShippingZoneController = async (req, res) => {

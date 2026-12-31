@@ -164,6 +164,23 @@ export const deleteShippingZone = async (actor, id) => {
   });
 };
 
+// GET /delivery-governorates: every governorate the store delivers to now, with
+// its fee in piasters, A -> Z. Only these two fields: the zones and their names
+// are staff data. No pagination, an exception to the list rule: there can never
+// be more entries than GOVERNORATES, and a client needs all of them.
+// A governorate is in one active zone at most (unique index), so none repeats.
+export const listDeliveryGovernorates = async () => {
+  const shippingZones = await ShippingZone.find({ isActive: true }).select(
+    'governorates fee',
+  );
+
+  return shippingZones
+    .flatMap(({ governorates, fee }) =>
+      governorates.map((governorate) => ({ governorate, fee })),
+    )
+    .sort((a, b) => a.governorate.localeCompare(b.governorate));
+};
+
 // The active zone that delivers to a governorate (a code from GOVERNORATES).
 // Used by checkout. At most one can match: the unique partial index on
 // governorates guarantees it, and isActive: true is also what lets this query
