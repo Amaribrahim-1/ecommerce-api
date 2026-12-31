@@ -1355,6 +1355,32 @@ At the learner's request the mentor wrote the whole task; points marked "(review
 - **P7-T04 (returns):** a refund lives on the return request, so a refunded order stays in `revenue`.
 - **P7-T05 (seed):** `createdAt` is set by Mongoose, so all seeded orders fall on the day of the seed.
 
+### Low-stock report (P7-T03)
+At the learner's request the mentor wrote the whole task; points marked "(review)" come from an independent review. Sources: MongoDB Manual (`$sort`, "Sort Consistency"; "Compound Indexes"), Zod 4.6.7 (`default()` is used as it is). Mongoose 9.12.3 is installed.
+
+**`GET /api/v1/admin/reports/low-stock?threshold=&page=&limit=` (admin and catalog manager)** answers `{ variants: [{ variantId, productId, title, sku, size, color, stock }] }` and `meta`. At or below the threshold, lowest first.
+
+**The threshold:** the request's, else `LOW_STOCK_THRESHOLD`, else 5. One number for the whole store, not one for each product.
+- `0` is allowed ("what is sold out?"). An empty `?threshold=` is `400`: `Number('')` is 0, so it would quietly mean "sold out only". The same trap was open in the config, where an empty line in `.env` became 0; now the server stops and names the key (review).
+- The dashboard always sends its own number, so the setting is for other clients.
+
+**Only active variants of active products. A hidden category does not matter,** unlike in the store's "can be bought" rule: a category is often hidden for a season, and its stock is still managed. Cost: the list can show something that shoppers do not see now.
+
+**Hidden product ids first, then `find` and `countDocuments` on variants (review).** The same idea as `findListedCategoryIds` (P3-T06). It replaced a `$lookup` that joined every low variant to its product before cutting out one page of 20: right rows, wasted work. With 20,000 variants, 6 ms instead of 170 ms. The dashboard's home page asks for this list too.
+- Known and accepted: these are three reads, not one moment. While stock is changing, the total can be off by a few rows.
+
+**New index `{ isActive: 1, stock: 1, sku: 1 }` on variants:** the field with one value, then the one with a range that is also the sort, then the tie-breaker. Without it the same page read about 4,700 variants instead of 24 (5,000 in the test). Cost: one more index to update on every stock change.
+
+**The SKU breaks ties.** Many variants have the same stock, and MongoDB may return equal rows in any order, so a row could be on two pages or on none. The SKU is unique and people can read it.
+
+**Verification**
+- Mentor: 35 checks over HTTP on a temporary local MongoDB, the query plan included, and the permissions collection. **Not** on Atlas nor in the Postman app.
+- Learner still to confirm in Postman: `threshold=5`; hide a variant and ask again; `403` as an order operator. Atlas builds the index when the server starts.
+
+**Impact on other tasks**
+- **P7-T05 (seed):** include low stock, one hidden variant and one hidden product, so this report has something to show.
+- **P7-T06 (README):** `LOW_STOCK_THRESHOLD`, `ORDER_RATE_LIMIT_MAX` and `ORDER_RATE_LIMIT_WINDOW_MINUTES` are new settings. All have defaults.
+
 ## Open (the learner decides during `/plan-task`)
 - Nothing open now.
 - Subfolders inside `catalog` (promised for the end of Phase 3, P3-T04): it now has 26 files. The mentor suggests staying flat, since the file prefix already gives every file one obvious home.
