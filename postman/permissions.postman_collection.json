@@ -1171,6 +1171,34 @@
           "response": []
         },
         {
+          "name": "GET /delivery-governorates",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.variables.set('access', 'none=200 customer=200 catalog_manager=200 order_operator=200 admin=200');"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/delivery-governorates",
+              "host": ["{{baseUrl}}"],
+              "path": ["delivery-governorates"]
+            },
+            "description": "Shop (public)"
+          },
+          "response": []
+        },
+        {
           "name": "GET /cart",
           "event": [
             {
@@ -1830,6 +1858,34 @@
               "raw": "{{baseUrl}}/admin/categories/{{unknownId}}",
               "host": ["{{baseUrl}}"],
               "path": ["admin", "categories", "{{unknownId}}"]
+            },
+            "description": "Catalog management"
+          },
+          "response": []
+        },
+        {
+          "name": "GET /admin/categories",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.variables.set('access', 'none=401 customer=403 catalog_manager=200 order_operator=403 admin=200');"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/admin/categories",
+              "host": ["{{baseUrl}}"],
+              "path": ["admin", "categories"]
             },
             "description": "Catalog management"
           },

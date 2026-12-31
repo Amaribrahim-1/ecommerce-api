@@ -1489,6 +1489,19 @@ At the learner's request the mentor wrote the whole task; points marked "(review
 - Mentor: 37 steps from a fresh clone, 1,058 checks of the ERD and the data model, 285 moves, all diagrams and links. **Not** in the Postman app.
 - Learner still to do: export the main collection, run `node scripts/check-postman.js`, and run the permissions collection in the Postman app.
 
+## Additions for the web frontend (after Phase 7)
+Asked for by the frontend (its `docs/api-gaps.md`). All are additions: nothing was renamed or removed. Written by the mentor at the learner's request.
+
+- **Cart lines** also carry `slug` and `image` (the first product image, left out when there is none).
+- **CORS** exposes `Retry-After`.
+- **`GET /admin/categories`** (admin, catalog manager): all categories with `isActive` and `productCount`, paginated.
+- **`GET /admin/users?staff=true`**: all staff roles in one list; `400` together with `role`.
+- **Audit entries** carry `actorName` and `entityName`, read at request time (`null` once deleted). The audit module gets the model from Mongoose's registry by `entityType`, so it still imports no business module.
+- **`GET /admin/products?q=`**: part of a title or SKU, ignoring case, with a regex and not MongoDB Search, so a new product shows at once.
+- **`GET /delivery-governorates`** (public): `[{ governorate, fee }]` for active zones. Not paginated, an exception to the list rule: the list cannot be longer than the fixed list of governorates.
+- **Staff return requests** carry `orderPaymentStatus`.
+- **Not done:** an error `code` on `409` answers (it touches most services and no screen is broken without it), and a color on product images.
+
 ## Open (the learner decides during `/plan-task`)
 - **Package updates (P7-T06):** `npm audit` reports 6 problems, all with a fix inside the current version ranges. The mentor suggests updating in a commit of its own, then running every check again. The README line about it goes away then.
 - **The server accepts requests before the unique indexes exist on a brand-new database (P7-T05).** Measured: 0.1 seconds when idle, up to 2.8 under load. In that time two open return requests of one order were both accepted, and with such a duplicate the index is never built, without any message. A database that already has its indexes is not affected. The seed waits for them. The mentor suggests that the server waits too, before it starts to listen, and logs an index that fails.

@@ -29,7 +29,7 @@ The order never changes, and the first refusal ends the request.
   - **id + owner:** the caller sends an id, and the service looks it up together with the owner. Someone else's id gets the same `404` as an id that does not exist.
 
 ## The matrix
-All paths start with `/api/v1`. 65 endpoints.
+All paths start with `/api/v1`. 67 endpoints.
 
 ### Health
 | Endpoint | No token | Customer | Catalog manager | Order operator | Admin | Ownership |
@@ -66,6 +66,7 @@ All paths start with `/api/v1`. 65 endpoints.
 | `GET /categories/:slug` | yes | yes | yes | yes | yes | - |
 | `GET /products` | yes | yes | yes | yes | yes | - |
 | `GET /products/:slug` | yes | yes | yes | yes | yes | - |
+| `GET /delivery-governorates` | yes | yes | yes | yes | yes | - |
 
 ### Cart
 | Endpoint | No token | Customer | Catalog manager | Order operator | Admin | Ownership |
@@ -111,6 +112,7 @@ All paths start with `/api/v1`. 65 endpoints.
 ### Catalog management
 | Endpoint | No token | Customer | Catalog manager | Order operator | Admin | Ownership |
 |---|---|---|---|---|---|---|
+| `GET /admin/categories` | 401 | 403 | yes | 403 | yes | - |
 | `POST /admin/categories` | 401 | 403 | yes | 403 | yes | - |
 | `PATCH /admin/categories/:id` | 401 | 403 | yes | 403 | yes | - |
 | `DELETE /admin/categories/:id` | 401 | 403 | yes | 403 | yes | - |

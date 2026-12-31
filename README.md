@@ -155,7 +155,7 @@ npm run seed -- --wipe=shop
 
 ## Using the API
 
-Every path starts with `/api/v1`, and staff paths with `/api/v1/admin`. The [permissions matrix](docs/design/permissions-matrix.md) lists all 65 endpoints and who may call each one.
+Every path starts with `/api/v1`, and staff paths with `/api/v1/admin`. The [permissions matrix](docs/design/permissions-matrix.md) lists all 67 endpoints and who may call each one.
 
 | Topic      | Rule                                                                                                                                                                                                      |
 | ---------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
