@@ -7,17 +7,20 @@ import { AppError } from '../errors/AppError.js';
 // defined, never inside a request: each call makes a limiter with its own
 // counter (store), and the library refuses one store shared by two limiters.
 //
-// Clients are counted by req.ip, which depends on the "trust proxy" setting
+// Clients are counted by req.ip, unless the route sends keyGenerator to count by
+// something else (an account, for example). req.ip depends on the "trust proxy" setting
 // in app.js (TRUST_PROXY_HOPS). Wrong there = wrong here: behind a proxy with
 // 0, every user would share the proxy's IP and one counter.
 //
 // The counters live in this process's memory: they reset on restart, and
 // each process has its own. Accepted for the MVP (a shared store such as
 // Redis is the fix if the app ever runs as several processes).
-export const createRateLimiter = ({ windowMs, limit }) =>
+export const createRateLimiter = ({ windowMs, limit, keyGenerator }) =>
   rateLimit({
     windowMs,
     limit,
+    // undefined = the library's default, req.ip.
+    keyGenerator,
     // The standard RateLimit and RateLimit-Policy headers (IETF draft 8), plus
     // Retry-After on a 429, so a client knows when it may try again. The old
     // X-RateLimit-* headers are off, as the library's docs recommend.

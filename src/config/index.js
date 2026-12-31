@@ -103,6 +103,18 @@ const envSchema = z
       .max(60)
       .default(15),
     AUTH_RATE_LIMIT_MAX: z.coerce.number().int().min(1).max(100).default(10),
+
+    // Rate limiting of placing orders (P7-T01), per customer account. Every
+    // order sends emails, and email addresses are not verified at register, so
+    // without a limit one account could flood an inbox or use up the email quota
+    // that password resets need too.
+    ORDER_RATE_LIMIT_WINDOW_MINUTES: z.coerce
+      .number()
+      .int()
+      .min(1)
+      .max(60)
+      .default(15),
+    ORDER_RATE_LIMIT_MAX: z.coerce.number().int().min(1).max(100).default(10),
   })
   // Allowing every origin is acceptable on a developer machine only.
   .refine(
@@ -160,6 +172,10 @@ export const config = Object.freeze({
       // express-rate-limit takes the window in milliseconds.
       windowMs: env.AUTH_RATE_LIMIT_WINDOW_MINUTES * 60 * 1000,
       limit: env.AUTH_RATE_LIMIT_MAX,
+    }),
+    placeOrder: Object.freeze({
+      windowMs: env.ORDER_RATE_LIMIT_WINDOW_MINUTES * 60 * 1000,
+      limit: env.ORDER_RATE_LIMIT_MAX,
     }),
   }),
 });

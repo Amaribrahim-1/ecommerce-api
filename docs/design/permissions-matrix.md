@@ -15,6 +15,7 @@ The order never changes, and the first refusal ends the request.
 | 4. Ownership | Is this thing yours? | the service, inside the query | `404` |
 
 - The auth endpoints also have a rate limiter before step 1: `429`.
+- `POST /orders` has one after step 2, for each customer account: `429`.
 - Broken JSON (`400`) and a body that is too large (`413`) are refused before step 1, for every caller, because the body is read before any route (`app.js`). These answers say nothing about the data.
 - The role is read from the database on every request, never from the token. A new role or a deactivated account counts from the next request.
 - Hiding a button is not a permission: anyone can send the request without the screen.
