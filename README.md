@@ -19,6 +19,7 @@ The backend REST API of an online store with one merchant, built to practise Nod
 | Data                 | MongoDB (a replica set) with Mongoose 9.12                             |
 | Validation and login | Zod 4.6, jsonwebtoken 9.0, bcrypt 6.0                                  |
 | Other                | Resend 6.41 (emails), slugify 1.6                                      |
+| API documentation    | swagger-ui-express 5.0, OpenAPI 3.1                                    |
 | Development          | nodemon 3.1, ESLint 10.15, Prettier 3.10                               |
 
 `package-lock.json` holds the exact versions.
@@ -89,6 +90,8 @@ In Postman, send `POST http://localhost:4000/api/v1/auth/login` with this JSON b
 { "email": "delivered+mona@resend.dev", "password": "<SEED_DEMO_PASSWORD>" }
 ```
 
+You can also try every endpoint in the browser, at [http://localhost:4000/api/v1/docs](http://localhost:4000/api/v1/docs).
+
 The answer has a `token`. Send it with the next requests as the header `Authorization: Bearer <token>`, for example to `GET /api/v1/users/me/orders`. For ready-made requests, import the collection in [`postman/`](postman/README.md).
 
 ## Scripts
@@ -100,6 +103,7 @@ The answer has a `token`. Send it with the next requests as the header `Authoriz
 | `npm run seed`                         | Adds the demo data that is missing                                                                    |
 | `npm run seed -- --wipe=<name>`        | **Deletes everything in the database**, then adds the demo data                                       |
 | `npm run seed:admin`                   | Creates only the first admin, from `SEED_ADMIN_*`. For a real store, where the demo data has no place |
+| `npm run check:docs`                   | Checks the API documentation against the routes, the matrix and the Zod schemas                       |
 | `npm run check:race`                   | Shows that simultaneous orders cannot oversell                                                        |
 | `npm run lint`, `npm run format:check` | Check the code with ESLint and Prettier. `lint:fix` and `format` also fix it                          |
 | `node scripts/check-postman.js`        | Looks for secrets in exported Postman files                                                           |
@@ -157,6 +161,8 @@ npm run seed -- --wipe=shop
 
 Every path starts with `/api/v1`, and staff paths with `/api/v1/admin`. The [permissions matrix](docs/design/permissions-matrix.md) lists all 67 endpoints and who may call each one.
 
+**API documentation (Swagger UI):** with the server running, open [http://localhost:4000/api/v1/docs](http://localhost:4000/api/v1/docs). The raw OpenAPI 3.1 document is at `/api/v1/docs/openapi.json`. To send a request from the page, log in with `POST /auth/login`, paste the token into **Authorize**, then use **Try it out**. It sends real requests and changes real data.
+
 | Topic      | Rule                                                                                                                                                                                                      |
 | ---------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Login      | `Authorization: Bearer <token>`. The token lasts `JWT_EXPIRES_IN` (one day). There is no refresh token                                                                                                    |
@@ -180,6 +186,8 @@ Every path starts with `/api/v1`, and staff paths with `/api/v1/admin`. The [per
 ## Checks
 
 There are no automated tests in this repo yet. These checks replace a part of them. Use a **development database**, because they leave test data behind.
+
+**API documentation.** `npm run check:docs` fails when an endpoint is missing from the documentation or from the matrix, or when a request example no longer passes validation. It needs `.env`, but no running server.
 
 **Roles and ownership.** The Postman collection calls every endpoint as every role: see [`postman/`](postman/README.md).
 
@@ -211,6 +219,7 @@ src/
   common/         shared code: errors, responses, middleware, validators, email
   modules/        auth, users, audit, catalog, shipping, coupons, cart,
                   checkout, orders, returns, reports
+  docs/           the OpenAPI document and Swagger UI
 scripts/          the seed and the checks
 postman/          Postman files, and how to use them
 docs/             scope, decisions, design, tasks and learning logs
@@ -287,6 +296,5 @@ Left out on purpose, until after the first version:
 - Holding stock for a customer for a limited time during payment
 - Uploading product images (products hold image URLs now)
 - Automated tests
-- API documentation with Swagger/OpenAPI
 
 Optional extras: [brands, subcategories, reviews and ratings, and a wishlist](docs/tasks/phase-8-optional-extras.md).

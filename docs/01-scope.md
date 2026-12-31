@@ -45,7 +45,7 @@ Not in the brief, added to the plan:
 Deferred repo topic: image upload with Multer and Sharp.
 
 ## 4. Deferred (post-MVP, once the learner has studied them)
-Payment gateway integration, webhooks and signature verification, payment attempts, file upload (Multer, Sharp, cloud storage), automated tests, Swagger/OpenAPI, stock reservation with expiry and its scheduled job, provider refunds.
+Payment gateway integration, webhooks and signature verification, payment attempts, file upload (Multer, Sharp, cloud storage), automated tests, stock reservation with expiry and its scheduled job, provider refunds.
 
 ## 5. Proposals to confirm in the Understand step
 These are suggestions that the learner has not explicitly decided yet:

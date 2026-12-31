@@ -4,8 +4,8 @@
 - **Stack:** Node.js, Express 5, MongoDB + Mongoose, Zod, JavaScript (no TypeScript for now).
 - **Versions:** latest stable of every package unless there is a known problem.
 - **Email:** Resend (instead of Nodemailer).
-- **API testing and docs:** Postman for now. Swagger/OpenAPI and automated tests come after the MVP.
-- **Scope:** MVP is what the learner has studied plus what is easy to pick up. Webhooks, payments, file upload, testing, and Swagger are deferred.
+- **API testing and docs:** Postman for now. Swagger/OpenAPI was added after the MVP (see "API documentation"); automated tests are still deferred.
+- **Scope:** MVP is what the learner has studied plus what is easy to pick up. Webhooks, payments, file upload, testing, and Swagger are deferred (Swagger was added after the MVP).
 - **AI tooling:** Claude Code on a Claude Pro plan (instead of Cursor).
 - **AI role:** mentor, not code writer. Code is written only on explicit request.
 - **Docs rule:** the mentor checks the latest official docs (Context7 MCP first) before writing or reviewing code, and may search the web for how people apply things when opinions differ.
@@ -190,6 +190,8 @@ src/
   app.js
   server.js
   routes.js                  mounts every module router under /api/v1
+  docs/                      the OpenAPI document and Swagger UI (see "API
+                             documentation")
   config/
     index.js
   common/                    only what no single module owns
@@ -1509,6 +1511,17 @@ Asked for by the frontend (its `docs/api-gaps.md`). All are additions: nothing w
 - **`refundAmount`** is stored when the request is made: item prices minus their share of the coupon discount, rounded down, without the delivery fee.
 - **Sales report:** `refunded` is the sum of the confirmed refunds of the orders in the range, and `revenue` is what was collected minus it. `averageOrderValue` follows `revenue`.
 - **Kept as they are:** register says that an email is taken, and an admin may make a customer with orders a staff member. Both are under "Known limitations" in the README.
+
+## API documentation (Swagger UI)
+*Asked for by the learner after the MVP; written by the mentor.*
+
+- **Where:** Swagger UI at `/api/v1/docs`, the OpenAPI 3.1 document at `/api/v1/docs/openapi.json`. Public in every environment: it describes the API and holds no data.
+- **Request schemas** are converted from the Zod schemas the routes use (`z.toJSONSchema`, `io: 'input'`), so they cannot drift from validation. Rules between two fields have no JSON Schema form and are written in the description.
+- **Response examples** are written by hand in `src/docs/examples.js`, and the response schemas are read from them. Nothing checks them against the services: a change of a response needs a change there.
+- **Why not `swagger-jsdoc`:** YAML in comments would be a second copy of every rule. The only new package is `swagger-ui-express`. The install analytics of its dependency (`@scarf/scarf`) are turned off with `scarfSettings` in `package.json`.
+- **Guard against drift:** `npm run check:docs` compares the operations with the permissions matrix and with the routers, and validates every body example.
+- **A new endpoint** adds its operation in `src/docs/operations/`, next to its row in the matrix and its Postman request.
+- **Folder:** `src/docs/`, outside `modules`: it is not a business area, and it only reads the modules' validation files.
 
 ## Open (the learner decides during `/plan-task`)
 - **The server accepts requests before the unique indexes exist on a brand-new database (P7-T05).** Measured: 0.1 seconds when idle, up to 2.8 under load. In that time two open return requests of one order were both accepted, and with such a duplicate the index is never built, without any message. A database that already has its indexes is not affected. The seed waits for them. The mentor suggests that the server waits too, before it starts to listen, and logs an index that fails.

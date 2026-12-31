@@ -2,7 +2,7 @@
 
 Who may call each endpoint, and whose data it may touch. Task: P6-T05. The rules come from `docs/02-decisions.md` ("Permissions"), not from the code: a table copied from the code would always agree with it, even where the code is wrong.
 
-**Rule: a task that adds an endpoint adds its row here, and its request in the Postman collection, in the same task.**
+**Rule: a task that adds an endpoint adds its row here, its request in the Postman collection, and its operation in `src/docs/operations/`, in the same task.**
 
 ## How a request is checked
 The order never changes, and the first refusal ends the request.
@@ -29,7 +29,7 @@ The order never changes, and the first refusal ends the request.
   - **id + owner:** the caller sends an id, and the service looks it up together with the owner. Someone else's id gets the same `404` as an id that does not exist.
 
 ## The matrix
-All paths start with `/api/v1`. 67 endpoints.
+All paths start with `/api/v1`. 67 endpoints. Not counted: the public documentation pages under `/docs`.
 
 ### Health
 | Endpoint | No token | Customer | Catalog manager | Order operator | Admin | Ownership |
