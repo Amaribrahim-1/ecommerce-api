@@ -2573,6 +2573,44 @@
             "description": "Order queue"
           },
           "response": []
+        },
+        {
+          "name": "GET /admin/reports/sales",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.variables.set('access', 'none=401 customer=403 catalog_manager=403 order_operator=403 admin=200');"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/admin/reports/sales?from=2026-01-01T00:00:00Z&to=2026-12-31T23:59:59Z",
+              "host": ["{{baseUrl}}"],
+              "path": ["admin", "reports", "sales"],
+              "query": [
+                {
+                  "key": "from",
+                  "value": "2026-01-01T00:00:00Z"
+                },
+                {
+                  "key": "to",
+                  "value": "2026-12-31T23:59:59Z"
+                }
+              ]
+            },
+            "description": "Reports"
+          },
+          "response": []
         }
       ]
     },
