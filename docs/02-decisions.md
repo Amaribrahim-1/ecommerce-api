@@ -141,7 +141,7 @@ Full model: `docs/design/erd.md` (diagram) and `docs/design/data-model.md` (fiel
 - **Role storage: single `role` enum field** on User (`admin`, `catalog_manager`, `order_operator`, `customer`).
   - Why: four fixed roles, no one needs two roles, the permission table is per role, and the "at least one active admin" check is one query. Moving to an array later is a small migration if ever needed.
   - Trade-off: no multi-role users.
-- **Password reset token:** two fields on User, `passwordResetTokenHash` and `passwordResetExpires` (both `select: false`, cleared after use). One pending reset per user (a new request replaces the old one); bounded and read with the user. A separate collection with a TTL index is the alternative if multiple tokens or history are ever needed.
+- **Password reset token:** two fields on User, `resetTokenHash` and `resetTokenExpiresAt` (both `select: false`, cleared after use). One pending reset per user (a new request replaces the old one); bounded and read with the user. A separate collection with a TTL index is the alternative if multiple tokens or history are ever needed.
 - **Cart:** one document per user (unique `userId`), embedded `items` with `variantId` and `quantity`, **no price stored** (the cart is an intention; the price is read from the variant). One line per variant is guaranteed by a conditional update in the service, not by an index.
 - **Order:** items, address, coupon, `statusHistory`, `shipment` and `cancellation` embedded; money and descriptive fields are snapshots (full list in `data-model.md`); `userId`, `variantId` and `couponId` stay as references on purpose. Snapshot fields are `immutable`.
 - **AuditLog, ReturnRequest, ShippingZone, Coupon, Category, Product:** own collections (see `data-model.md` for why each one).
@@ -194,8 +194,9 @@ src/
     index.js
   common/                    only what no single module owns
     errors/                  AppError.js, globalErrorHandler.js, notFoundHandler.js
-    http/                    sendSuccess.js, sendError.js (the API response shape, in one place)
-    middlewares/             validation.js
+    http/                    sendSuccess.js, sendError.js (the API response shape, in one place),
+                             buildPaginationMeta.js
+    middlewares/             validation.js, rateLimit.js
     validators/              objectIdSchema.js, phone.js, paginationSchema.js,
                              requiredString.js (moved from users in P3-T01),
                              optionalText.js, clearableText.js (P3-T04, shared by
@@ -274,6 +275,9 @@ scripts/                     outside src: seed-admin.js, check-race.js (P5-T03),
   seed/                      its parts: data.js (only data), clock.js, admin.js
                              (shared with seed-admin.js), accounts.js, store.js,
                              orders.js, conflicts.js
+  check-postman.js           looks for secrets in exported Postman files (P7-T06)
+postman/                     the exported collections, README.md (how to use them)
+README.md                    the way in for a new developer (P7-T06)
 ```
 
 - **`routes.js` is one file, not a folder.** Each module owns its endpoints (`<entity>.routes.js`); the root file only decides the prefix of each module. A `routes/` folder would organise by type and contradict "by business module". It can become `routes/index.js` if it ever grows.
@@ -1463,8 +1467,33 @@ At the learner's request the mentor wrote the whole task; points marked "(review
 **Impact on other tasks**
 - A new model must be imported by the seed (directly or through a service), or the wipe does not know it.
 
+### README, final ERD, Postman export (P7-T06)
+At the learner's request the mentor wrote the whole task; points marked "(review)" come from an independent review. Sources: Postman Learning Center (exporting, importing, variables), MongoDB Manual ("Connection Strings", converting to a replica set), Atlas docs, npm docs (the `--` separator), Resend docs (errors).
+
+**The README is for somebody who has never seen the project.** It holds what they need to start and to call the API, and links to `docs/` for the reasons. It was followed word by word from a fresh clone, twice by the mentor and once by the reviewer.
+
+**Atlas is the recommended database, a local one the second choice.** Search needs MongoDB Search, so on a plain local MongoDB `?q=` answers `500`. Cost: an account is needed.
+
+**Both rate limits are 100 in the developer's own `.env`.** The Postman collection and `check:race` need more than 10. Rejected: higher defaults, which would weaken a real store.
+
+**The design docs follow the code.** `erd.md` and `data-model.md` were compared field by field and index by index with the Mongoose schemas by a script; every move in `order-state-machine.md` was tried over HTTP with every role; the 65 endpoints of the matrix were compared with the routers.
+- Three sentences promised too much and now say so (review): one active admin at all times, at most 10 addresses, one default address. Requests at the same moment can break them. The code did not change: this was accepted in P2-T05 and P2-T09.
+
+**A small script checks exported Postman files, `scripts/check-postman.js`.** It prints where a secret is and its kind, never the value. Rejected: `git grep`, which prints the line with the secret in it. Cost: it knows common names and shapes only, so a clean result is not a proof.
+
+**The main collection goes to `postman/ecommerce-api.postman_collection.json`,** exported by the learner from the Postman app. Not there yet: `postman/README.md` has the steps.
+
+**No secret** in the tracked files, the new files or the Git history (searched by shape and by name).
+
+**Verification**
+- Mentor: 37 steps from a fresh clone, 1,058 checks of the ERD and the data model, 285 moves, all diagrams and links. **Not** in the Postman app.
+- Learner still to do: export the main collection, run `node scripts/check-postman.js`, and run the permissions collection in the Postman app.
+
 ## Open (the learner decides during `/plan-task`)
-- Nothing open now.
+- **Package updates (P7-T06):** `npm audit` reports 6 problems, all with a fix inside the current version ranges. The mentor suggests updating in a commit of its own, then running every check again. The README line about it goes away then.
+- **The server accepts requests before the unique indexes exist on a brand-new database (P7-T05).** The seed waits for them. The mentor suggests that the server waits too, before it starts to listen.
+- **The server listens on `localhost` only** (`src/server.js`). Fine for now, but it must change before a deploy.
+- **An `approved` return whose items never arrive (P7-T04)** has no way out.
 - Subfolders inside `catalog` (promised for the end of Phase 3, P3-T04): it now has 26 files. The mentor suggests staying flat, since the file prefix already gives every file one obvious home.
 
 ## Libraries

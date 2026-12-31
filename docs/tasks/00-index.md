@@ -94,7 +94,7 @@ These apply to every task, so the task files do not repeat them.
 | [x] | P7-T03 | Low-stock report | P3-T05 |
 | [x] | P7-T04 | Return requests (recording only) | P6-T03 |
 | [x] | P7-T05 | Full seed script | P6-T05 |
-| [ ] | P7-T06 | README, final ERD, Postman export | P7-T05 |
+| [x] | P7-T06 | README, final ERD, Postman export | P7-T05 |
 
 ## Phase 8: Optional extras (`phase-8-optional-extras.md`)
 Only after Phase 6 is done. Each one is independent.

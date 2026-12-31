@@ -323,3 +323,58 @@ The learner asked the mentor to write the whole task and explain it from zero. D
 
 **Impact on other tasks**
 - P7-T06: the README explains both commands.
+
+## 2026-12-31 - P7-T06 README, final ERD, Postman export
+
+The learner asked the mentor to write the whole task and explain it from zero. Decisions: `docs/02-decisions.md`, "README, final ERD, Postman export (P7-T06)".
+
+**The whole task in one story**
+- A new developer, Karim, gets a link to the project. He has never seen it, and you are asleep.
+- He opens the README. In twenty minutes the API must run on his computer, with data in it, and he must know how to log in and what to call.
+- Every time he has to ask you something, a sentence is missing.
+
+**What belongs where**
+
+| File | Answers | For |
+|---|---|---|
+| `README.md` | How do I start? How do I use it? What does not work? | the first hour |
+| `docs/design/` | What are the collections, the states, the permissions? | somebody who changes the code |
+| `docs/02-decisions.md` | Why is it like this? | somebody who wants to change a rule |
+| `postman/README.md` | How do I try the requests? | somebody with Postman open |
+
+**The heart of the task: test the document like code**
+- Your computer already has a `.env`, a database with data and packages installed. So you cannot see what the README forgets.
+- A **fresh clone** in an empty folder has none of that. Follow the README word by word, and do nothing that is not written.
+- It found real holes: the second run of the Postman collection stopped with `429`, because only one of the two rate limits was mentioned.
+
+**The same idea for the diagrams.** A drawing does not complain when the code changes. `data-model.md` still said `passwordResetTokenHash`, and the code has said `resetTokenHash` since Phase 2. A script now read the real schemas and compared every field.
+
+**Secrets**
+- A secret in Git stays in the history. Deleting it in a new commit hides it from the page, not from `git log`. The only real fix is to change the secret itself.
+- Postman files are the usual way to lose one: a password typed in a request, a token saved in an example.
+
+**Questions the learner asked**
+
+| Question | Answer |
+|---|---|
+| Is there a Postman collection with all the endpoints, like docs? | `permissions.postman_collection.json` has all 65, but it is a **test**: every endpoint as every role. Postman can show any collection as docs: select it > **Overview** > **View complete documentation** |
+| Then what is missing? | A collection made for reading, by topic, with an example answer for each request. That is not made. The learner's own collection is only in their Postman app |
+
+**Review (`/review-task`, 2026-12-31, a reviewer that had not seen the text before): "Ready" after fixes.** Every step worked. Fixed:
+- "A database name at the end" of the connection string was wrong when it has options: in `...net/?appName=x/shop` the name is not `shop`, and everything goes to a database called `test`. The name goes **before** the `?`.
+- Missing facts: `TRUST_PROXY_HOPS` behind a proxy, and that Resend's test sender reaches only the owner of the account.
+- Three sentences in the data model were written as guarantees and were not.
+- The Postman check missed a password written inside a script, and names such as `adminPwd`.
+
+**Verification**
+- Mentor and reviewer: three walks from a fresh clone on a temporary local MongoDB.
+- Learner still to do: export the main collection, and run the permissions collection in the Postman app.
+
+**Concepts to study**
+- **Writing for a new reader:** they know nothing that is only in your head.
+- **A guarantee or an intention?** "At most 10" is a guarantee only if something refuses the 11th in every case.
+- **The parts of a connection string:** user, host, database name, options.
+
+**Open questions for the learner**
+- Read the README as Karim. Where would you stop and ask?
+- Which of the known limitations would you fix first before real customers use the store, and why?
