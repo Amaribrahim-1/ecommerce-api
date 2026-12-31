@@ -204,7 +204,9 @@ src/
                              arrayOf.js, wholeNumber.js (P4-T01, moved from
                              catalog when shipping needed them),
                              isoDateTime.js (P4-T04, moved from audit when
-                             coupons needed it)
+                             coupons needed it),
+                             dateRange.js (P7-T02, the from / to rule of the
+                             audit log, the order queue and the reports)
     utils/                   buildMergePatchUpdate.js (PATCH body -> $set/$unset, P3-T03),
                              escapeRegex.js (moved from users in P6-T01)
     email/                   sendEmail.js (the only file that talks to Resend, P2-T07)
@@ -256,6 +258,10 @@ src/
                              order.admin.routes.js (P6-T01),
                              orderEmail.service.js (the text of the order
                              emails, P7-T01)
+    reports/                 report.constants.js, report.validation.js,
+                             report.service.js, report.controller.js,
+                             report.admin.routes.js (P7-T02). Reads the models
+                             of other modules; it has no model of its own
     ...
 scripts/                     seed and other scripts, outside src
 ```
@@ -1317,6 +1323,37 @@ At the learner's request the mentor wrote the whole task. The learner read it, a
 - **P7-T05 (seed):** orders made through the services send real emails. Use `delivered@resend.dev` addresses, or an invalid key while seeding.
 - **P7-T06 (README):** list the known limits above.
 - `npm run check:race` sends emails to `@example.com`, which Resend's test sender refuses. Do not run it with a verified domain.
+
+### Sales summary report (P7-T02)
+At the learner's request the mentor wrote the whole task; points marked "(review)" come from an independent review. Sources: MongoDB Manual ("Aggregation Pipeline Optimization", "Expressions", `$facet`), Mongoose docs ("Aggregate": a pipeline is not cast), Zod docs (refinements). Mongoose 9.12.3 and Zod 4.6.7 are installed.
+
+**`GET /api/v1/admin/reports/sales?from=&to=` (admin only)** answers `{ report: { from, to, revenue, paidOrders, averageOrderValue, ordersByStatus, couponOrders, totalDiscount } }`, amounts in piasters. It lives in a new module, `reports`: it reads the models of other modules and nothing reads it.
+
+**What each number means**
+- `revenue`: the `total` of orders that are `delivered` **and** `paid`: cash that staff confirmed, after the discount and with the delivery fee. Both statuses are checked (review), although only a delivered order can become paid today: an order repaired by hand in the database must not turn a cancelled one into revenue.
+- `averageOrderValue`: `revenue / paidOrders`, rounded to a whole piaster, `0` without paid orders.
+- `ordersByStatus`: all six statuses, cancelled included, with `0` where there are none.
+- `couponOrders`, `totalDiscount`: every order that is not cancelled, also those still on their way. So they are about more orders than `revenue`; do not divide one by the other.
+
+**An order counts on the day it was placed (`createdAt`).** Rejected: `paidAt`. It follows the cash, but unpaid orders have none and no index covers it. Cost: the report of a past month can still grow when one of its orders is paid later.
+
+**The day boundary is Cairo, and the client sets it.** The API takes two exact moments, both included; the dashboard sends the first and the last millisecond of its Cairo days. Rejected: plain days in the API, which would bring time zones and summer time into the server for one screen.
+
+**At most 366 days, plus one hour (review).** 366 Cairo days that start in summer time and end in winter time are one hour longer than 366 x 24 hours, and a range that is allowed was refused. The limit itself is a practical choice: one request must not read every order ever placed.
+
+**One `$group` by status and payment status, then small sums in JavaScript.** MongoDB returns a handful of rows, not the orders. Rejected: `$facet` with one pipeline for each number, which goes through the same orders several times. No new index: `$match` uses `{ createdAt: 1, _id: 1 }`.
+
+**The router's guard is the widest one, admin and catalog manager; `/sales` adds `authorize(ADMIN)` (review).** With only `authenticate` on the router, a report added later without its own `authorize` would be open to customers.
+
+**The `from` / `to` rule moved to `common/validators/dateRange.js`:** this is its third use, as promised in P6-T01. Same behaviour and message in the audit log and the order queue.
+
+**Verification**
+- Mentor: 32 checks over HTTP on a temporary local MongoDB, and the permissions collection. The review compared the report with its own sum over 33 orders made through the API and 3000 random ones: all equal. **Not** on Atlas nor in the Postman app.
+- Learner still to confirm in Postman: a range with orders you can count by hand; no `to`, and a reversed range -> `400`; a catalog manager -> `403`.
+
+**Impact on other tasks**
+- **P7-T04 (returns):** a refund lives on the return request, so a refunded order stays in `revenue`.
+- **P7-T05 (seed):** `createdAt` is set by Mongoose, so all seeded orders fall on the day of the seed.
 
 ## Open (the learner decides during `/plan-task`)
 - Nothing open now.

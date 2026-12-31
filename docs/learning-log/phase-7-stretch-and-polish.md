@@ -68,3 +68,56 @@ The learner asked the mentor to write the whole task and explain it from zero. D
 
 **Impact on other tasks**
 - P7-T05: a seed that places orders through the services sends emails too.
+
+## 2026-12-31 - P7-T02 Sales summary report
+
+The learner asked the mentor to write the whole task and explain it from zero. Decisions: `docs/02-decisions.md`, "Sales summary report (P7-T02)".
+
+**The whole task in one story**
+- The owner asks: "How much did we sell in March?" The answer is in thousands of orders, and nobody can add them up by hand.
+- They open the sales page and choose the days. That sends one request, and the server adds it all up at that moment. Nothing runs every night and no report is stored.
+
+**The heart of the task: let the database add up**
+- The easy way is to load every order of March into Node and loop over them. With 50,000 orders that is a lot of memory and network for eight numbers.
+- An **aggregation pipeline** is a line of steps that run inside MongoDB. The result of one step goes into the next:
+
+| Step | What it does | In a shop |
+|---|---|---|
+| `$match` | keeps only the orders of these days | take March's papers out of the drawer |
+| `$group` | makes piles and adds up each pile | one pile for "delivered and paid", one for "cancelled", ... |
+
+- `_id` in `$group` means "make a new pile for each different value of this". Here it holds two values, the order status and the payment status, so there is one pile for each pair.
+- What comes back is a few piles, each with its count, total and discount. `getSalesReport` then picks: revenue is the pile "delivered + paid".
+
+**How it is built, file by file**
+1. `report.validation.js`, `salesReportQuerySchema`: both dates are required, in order, and at most 366 days apart.
+2. `report.service.js`: `sumOf` adds one field over some piles; `getSalesReport` does the steps above.
+3. `report.controller.js`, `report.admin.routes.js`, `src/routes.js`: the HTTP side, as in every module.
+4. `common/validators/dateRange.js`: "from must not be after to", now in one place instead of three.
+
+**Traps**
+- Mongoose turns `"2026-03-01"` into a Date in `find()`, but **not** in `aggregate()`. A text date matches nothing, and there is no error. Zod already made them Dates.
+- `$match` must come first, or the index cannot help.
+- `0 / 0` is `NaN`, and JSON sends it as `null`. A month without sales needs its own answer: 0.
+- A pile that is empty does not exist. So a status without orders must be filled in as 0.
+
+**Review (`/review-task`, 2026-12-31): "Ready" after fixes.** Every number was right. Fixed:
+- **A day is not always 24 hours.** 25 April 2026 to 25 April 2027 is 366 days in Cairo, but one hour longer than 366 x 24, because it starts in summer time and ends in winter time. It was refused.
+- **The guard was easy to forget.** The router only asked "are you logged in?". A new report without `authorize` was open to customers. Now the router itself keeps them out.
+- **Revenue trusted `paid` alone.** Now it asks for `delivered` too.
+
+**Verification**
+- Mentor: 32 checks on a temporary local MongoDB; the reviewer's own calculation gave the same numbers. **Not** on Atlas.
+- Learner still to confirm in Postman: count a few orders by hand and compare; `400` without `to` and for a reversed range; `403` as a catalog manager.
+
+**Concepts to study**
+- **Aggregation pipeline:** `$match`, `$group`, `$sum`, `$cond`. Then write the pipeline again without looking.
+- **Calendar days and elapsed hours** are two different things (daylight saving time).
+- **Deny by default:** the forgotten case must be the closed one.
+
+**Open questions for the learner**
+- An order was placed on 31 March and paid on 2 April. In which month is its revenue? What would change with `paidAt`?
+- Why is `totalDiscount / revenue` a wrong number?
+
+**Impact on other tasks**
+- P7-T03 is one more route in the same module.

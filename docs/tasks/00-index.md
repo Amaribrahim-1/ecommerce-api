@@ -90,7 +90,7 @@ These apply to every task, so the task files do not repeat them.
 | | ID | Task | Depends on |
 |---|---|---|---|
 | [x] | P7-T01 | Order emails | P6-T04, P2-T07 |
-| [ ] | P7-T02 | Sales summary report | P6-T03 |
+| [x] | P7-T02 | Sales summary report | P6-T03 |
 | [ ] | P7-T03 | Low-stock report | P3-T05 |
 | [ ] | P7-T04 | Return requests (recording only) | P6-T03 |
 | [ ] | P7-T05 | Full seed script | P6-T05 |
