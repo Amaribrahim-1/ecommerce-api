@@ -188,12 +188,12 @@ Steps 1 and 2 can be read in the routes files. Step 4 cannot, so it is listed he
 
 **Development database only.** Each run leaves five orders, two return requests, one stopped coupon and their audit entries. The first run also creates four accounts (`permissions.*@example.com`), which later runs use again. The product, categories, address and shipping zone of the run are deleted at the end.
 
-1. Import the two files of `postman/` into Postman, and choose the environment.
+1. Import the two `permissions.*` files of `postman/` into Postman, and choose the environment (the clicks are in `postman/README.md`).
 2. Fill in, inside Postman only: `adminEmail` and `adminPassword` (an existing admin), and `testPassword` (at least 8 characters, for the four test accounts; keep the same one for later runs). Never write them into the files.
 3. Start the server, then run the **whole collection**, in order.
 4. Every test must pass. A failed one names the caller, the expected status and the received one.
 
-- One run logs in 10 times, which is exactly the default limit. To run it again within 15 minutes, raise `AUTH_RATE_LIMIT_MAX` in your own `.env` (for example 100).
+- One run logs in 10 times, which is exactly the default limit, and customer A places orders in every run. To run it again within 15 minutes, raise both `AUTH_RATE_LIMIT_MAX` and `ORDER_RATE_LIMIT_MAX` in your own `.env` (for example 100).
 - If a run stops near the end, customer B can be left as an order operator or deactivated, and the next run fails at "Log in: customer B". As the admin, set the role back to `customer` and `isActive` to `true`.
 - Do not export the environment after a run: it holds real tokens.
 - Not covered: a successful password change or reset (they would change the accounts or send an email).
