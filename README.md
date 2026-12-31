@@ -233,7 +233,7 @@ A request passes through **route → validation → controller → service → m
 
 - Behind a reverse proxy, set `TRUST_PROXY_HOPS` to the number of proxies. With the default `0`, all visitors look like one address and share one login limit. The limits of `100` in the quick start are for development only: use the defaults.
 - The server listens on `localhost` only. Another computer or a container cannot reach it without a change in `src/server.js`.
-- On a brand-new database, the server accepts requests before MongoDB has finished building the unique indexes. In a test this gap was about half a second, and a duplicate could get in during it. `npm run seed` waits for the indexes, the server does not.
+- On a brand-new database, the server accepts requests before MongoDB has finished building the unique indexes. In tests this gap was 0.1 seconds on an idle computer and almost 3 on a busy one. A duplicate that gets in during it also stops that index from ever being built, and the server says nothing. So start the server once and wait a little before the first users come. `npm run seed` waits for the indexes, the server does not.
 - The rate limits are counted in the memory of one process. A restart clears them, and two processes count separately.
 - Mongoose adds new indexes at start, but never changes or removes an old one. Do that by hand.
 - Requests are logged in development only.
