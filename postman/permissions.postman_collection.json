@@ -1,7 +1,7 @@
 {
   "info": {
     "name": "E-Commerce API: permissions check",
-    "description": "Proves docs/design/permissions-matrix.md against a running server. How to run it: the \"How to check it\" section of that file.\n\nDevelopment database only: every run leaves five orders, one stopped coupon and audit entries behind.",
+    "description": "Proves docs/design/permissions-matrix.md against a running server. How to run it: the \"How to check it\" section of that file.\n\nDevelopment database only: every run leaves five orders, two return requests, one stopped coupon and audit entries behind.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "item": [
@@ -1496,6 +1496,77 @@
           "response": []
         },
         {
+          "name": "POST /users/me/orders/:id/return-requests",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.variables.set('access', 'none=401 customer=404 catalog_manager=403 order_operator=403 admin=403');"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"items\": [\n    {\n      \"variantId\": \"{{unknownId}}\",\n      \"quantity\": 1\n    }\n  ],\n  \"reason\": \"Permissions check\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/users/me/orders/{{unknownId}}/return-requests",
+              "host": ["{{baseUrl}}"],
+              "path": [
+                "users",
+                "me",
+                "orders",
+                "{{unknownId}}",
+                "return-requests"
+              ]
+            },
+            "description": "Own return requests"
+          },
+          "response": []
+        },
+        {
+          "name": "GET /users/me/return-requests",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.variables.set('access', 'none=401 customer=200 catalog_manager=403 order_operator=403 admin=403');"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/users/me/return-requests",
+              "host": ["{{baseUrl}}"],
+              "path": ["users", "me", "return-requests"]
+            },
+            "description": "Own return requests"
+          },
+          "response": []
+        },
+        {
           "name": "POST /admin/users",
           "event": [
             {
@@ -2575,6 +2646,71 @@
           "response": []
         },
         {
+          "name": "GET /admin/return-requests",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.variables.set('access', 'none=401 customer=403 catalog_manager=403 order_operator=200 admin=200');"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/admin/return-requests",
+              "host": ["{{baseUrl}}"],
+              "path": ["admin", "return-requests"]
+            },
+            "description": "Return requests"
+          },
+          "response": []
+        },
+        {
+          "name": "PATCH /admin/return-requests/:id",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.variables.set('access', 'none=401 customer=403 catalog_manager=403 order_operator=404 admin=404');"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "PATCH",
+            "header": [],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"status\": \"approved\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/admin/return-requests/{{unknownId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["admin", "return-requests", "{{unknownId}}"]
+            },
+            "description": "Return requests"
+          },
+          "response": []
+        },
+        {
           "name": "GET /admin/reports/sales",
           "event": [
             {
@@ -3104,6 +3240,45 @@
               "response": []
             },
             {
+              "name": "B asks to return an item of A's order",
+              "event": [],
+              "request": {
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{customerBToken}}",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "method": "POST",
+                "header": [],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"items\": [\n    {\n      \"variantId\": \"{{variantId}}\",\n      \"quantity\": 1\n    }\n  ],\n  \"reason\": \"Permissions check\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/users/me/orders/{{orderId}}/return-requests",
+                  "host": ["{{baseUrl}}"],
+                  "path": [
+                    "users",
+                    "me",
+                    "orders",
+                    "{{orderId}}",
+                    "return-requests"
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
               "name": "B changes an item that is only in A's cart",
               "event": [],
               "request": {
@@ -3481,6 +3656,55 @@
                   "raw": "{{baseUrl}}/users/me/addresses/{{addressId}}",
                   "host": ["{{baseUrl}}"],
                   "path": ["users", "me", "addresses", "{{addressId}}"]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "A asks for a return too early: the order is found, but not delivered",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test('409', () => pm.response.to.have.status(409));"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{customerToken}}",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "method": "POST",
+                "header": [],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"items\": [\n    {\n      \"variantId\": \"{{variantId}}\",\n      \"quantity\": 1\n    }\n  ],\n  \"reason\": \"Permissions check\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/users/me/orders/{{orderId}}/return-requests",
+                  "host": ["{{baseUrl}}"],
+                  "path": [
+                    "users",
+                    "me",
+                    "orders",
+                    "{{orderId}}",
+                    "return-requests"
+                  ]
                 }
               },
               "response": []
@@ -4519,6 +4743,608 @@
               "response": []
             },
             {
+              "name": "B cannot return A's delivered order",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test('404', () => pm.response.to.have.status(404));",
+                      "pm.test('it is not a missing route', () => pm.expect(pm.response.json().message).to.equal('Order not found'));"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{customerBToken}}",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "method": "POST",
+                "header": [],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"items\": [\n    {\n      \"variantId\": \"{{variantId}}\",\n      \"quantity\": 1\n    }\n  ],\n  \"reason\": \"Permissions check\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/users/me/orders/{{orderId}}/return-requests",
+                  "host": ["{{baseUrl}}"],
+                  "path": [
+                    "users",
+                    "me",
+                    "orders",
+                    "{{orderId}}",
+                    "return-requests"
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "A asks to return an item",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test('201', () => pm.response.to.have.status(201));",
+                      "if (pm.response.code < 300) pm.environment.set('returnRequestId', pm.response.json().data.returnRequest._id);",
+                      "pm.test('requested, refund not_required', () => {",
+                      "  const { returnRequest } = pm.response.json().data;",
+                      "  pm.expect([returnRequest.status, returnRequest.refundStatus]).to.eql(['requested', 'not_required']);",
+                      "});"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{customerToken}}",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "method": "POST",
+                "header": [],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"items\": [\n    {\n      \"variantId\": \"{{variantId}}\",\n      \"quantity\": 1\n    }\n  ],\n  \"reason\": \"Permissions check\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/users/me/orders/{{orderId}}/return-requests",
+                  "host": ["{{baseUrl}}"],
+                  "path": [
+                    "users",
+                    "me",
+                    "orders",
+                    "{{orderId}}",
+                    "return-requests"
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "A cannot ask twice",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test('409', () => pm.response.to.have.status(409));"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{customerToken}}",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "method": "POST",
+                "header": [],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"items\": [\n    {\n      \"variantId\": \"{{variantId}}\",\n      \"quantity\": 1\n    }\n  ],\n  \"reason\": \"Permissions check\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/users/me/orders/{{orderId}}/return-requests",
+                  "host": ["{{baseUrl}}"],
+                  "path": [
+                    "users",
+                    "me",
+                    "orders",
+                    "{{orderId}}",
+                    "return-requests"
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "B's return requests do not include A's, even when asked",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test('200', () => pm.response.to.have.status(200));",
+                      "pm.test('empty', () => pm.expect(pm.response.json().data.returnRequests).to.eql([]));"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{customerBToken}}",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/users/me/return-requests?orderId={{orderId}}",
+                  "host": ["{{baseUrl}}"],
+                  "path": ["users", "me", "return-requests"],
+                  "query": [
+                    {
+                      "key": "orderId",
+                      "value": "{{orderId}}"
+                    }
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "A cannot approve their own return",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test('403', () => pm.response.to.have.status(403));"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{customerToken}}",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "method": "PATCH",
+                "header": [],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"status\": \"approved\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/admin/return-requests/{{returnRequestId}}",
+                  "host": ["{{baseUrl}}"],
+                  "path": ["admin", "return-requests", "{{returnRequestId}}"]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Catalog manager cannot approve a return",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test('403', () => pm.response.to.have.status(403));"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{catalogManagerToken}}",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "method": "PATCH",
+                "header": [],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"status\": \"approved\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/admin/return-requests/{{returnRequestId}}",
+                  "host": ["{{baseUrl}}"],
+                  "path": ["admin", "return-requests", "{{returnRequestId}}"]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Order operator: approve the return",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test('200', () => pm.response.to.have.status(200));",
+                      "pm.test('approved, refund not_required', () => {",
+                      "  const { returnRequest } = pm.response.json().data;",
+                      "  pm.expect([returnRequest.status, returnRequest.refundStatus]).to.eql(['approved', 'not_required']);",
+                      "});"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{orderOperatorToken}}",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "method": "PATCH",
+                "header": [],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"status\": \"approved\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/admin/return-requests/{{returnRequestId}}",
+                  "host": ["{{baseUrl}}"],
+                  "path": ["admin", "return-requests", "{{returnRequestId}}"]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Order operator: the items are back",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test('200', () => pm.response.to.have.status(200));",
+                      "pm.test('received, refund pending', () => {",
+                      "  const { returnRequest } = pm.response.json().data;",
+                      "  pm.expect([returnRequest.status, returnRequest.refundStatus]).to.eql(['received', 'pending']);",
+                      "});"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{orderOperatorToken}}",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "method": "PATCH",
+                "header": [],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"status\": \"received\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/admin/return-requests/{{returnRequestId}}",
+                  "host": ["{{baseUrl}}"],
+                  "path": ["admin", "return-requests", "{{returnRequestId}}"]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Order operator: confirm the refund",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test('200', () => pm.response.to.have.status(200));",
+                      "pm.test('received, refund refunded_manually', () => {",
+                      "  const { returnRequest } = pm.response.json().data;",
+                      "  pm.expect([returnRequest.status, returnRequest.refundStatus]).to.eql(['received', 'refunded_manually']);",
+                      "});"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{orderOperatorToken}}",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "method": "PATCH",
+                "header": [],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"refundStatus\": \"refunded_manually\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/admin/return-requests/{{returnRequestId}}",
+                  "host": ["{{baseUrl}}"],
+                  "path": ["admin", "return-requests", "{{returnRequestId}}"]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "The order is still delivered and paid",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test('200', () => pm.response.to.have.status(200));",
+                      "pm.test('delivered, paid', () => {",
+                      "  const { order } = pm.response.json().data;",
+                      "  pm.expect([order.status, order.paymentStatus]).to.eql(['delivered', 'paid']);",
+                      "});"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{orderOperatorToken}}",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/admin/orders/{{orderId}}",
+                  "host": ["{{baseUrl}}"],
+                  "path": ["admin", "orders", "{{orderId}}"]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "A asks to return an item of order 2",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test('201', () => pm.response.to.have.status(201));",
+                      "if (pm.response.code < 300) pm.environment.set('returnRequestId', pm.response.json().data.returnRequest._id);"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{customerToken}}",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "method": "POST",
+                "header": [],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"items\": [\n    {\n      \"variantId\": \"{{variantId}}\",\n      \"quantity\": 1\n    }\n  ],\n  \"reason\": \"Permissions check\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/users/me/orders/{{adminOrderId}}/return-requests",
+                  "host": ["{{baseUrl}}"],
+                  "path": [
+                    "users",
+                    "me",
+                    "orders",
+                    "{{adminOrderId}}",
+                    "return-requests"
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Admin: refuse the return",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test('200', () => pm.response.to.have.status(200));",
+                      "pm.test('rejected, refund not_required', () => {",
+                      "  const { returnRequest } = pm.response.json().data;",
+                      "  pm.expect([returnRequest.status, returnRequest.refundStatus]).to.eql(['rejected', 'not_required']);",
+                      "});"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{adminToken}}",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "method": "PATCH",
+                "header": [],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"status\": \"rejected\",\n  \"rejectionReason\": \"Permissions check\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/admin/return-requests/{{returnRequestId}}",
+                  "host": ["{{baseUrl}}"],
+                  "path": ["admin", "return-requests", "{{returnRequestId}}"]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "A reads the reason, and does not see who refused",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test('200', () => pm.response.to.have.status(200));",
+                      "pm.test('the reason, no staff ids', () => {",
+                      "  const [returnRequest] = pm.response.json().data.returnRequests;",
+                      "  pm.expect(returnRequest.rejectionReason).to.equal('Permissions check');",
+                      "  pm.expect(returnRequest).to.not.have.any.keys('customer', 'userId');",
+                      "  returnRequest.statusHistory.forEach((entry) => pm.expect(entry).to.not.have.property('by'));",
+                      "});"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{customerToken}}",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/users/me/return-requests?orderId={{adminOrderId}}",
+                  "host": ["{{baseUrl}}"],
+                  "path": ["users", "me", "return-requests"],
+                  "query": [
+                    {
+                      "key": "orderId",
+                      "value": "{{adminOrderId}}"
+                    }
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
               "name": "Order operator: cancel",
               "event": [
                 {
@@ -4904,7 +5730,8 @@
                     "type": "text/javascript",
                     "exec": [
                       "pm.test('200', () => pm.response.to.have.status(200));",
-                      "// 10 units at the start, 2 delivered. The 3 cancelled ones came back.",
+                      "// 10 units at the start, 2 delivered. The 3 cancelled ones came back. The",
+                      "// returned one did not: staff put it back with a stock adjustment, if at all.",
                       "pm.test('only the allowed changes happened', () => {",
                       "  const [variant] = pm.response.json().data.product.variants;",
                       "  pm.expect([variant.price, variant.stock]).to.eql([12000, 8]);",
