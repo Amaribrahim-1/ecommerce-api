@@ -269,7 +269,11 @@ src/
                              returnRequest.admin.routes.js (P7-T04). Reads orders
                              through their service; orders never imports it
     ...
-scripts/                     seed and other scripts, outside src
+scripts/                     outside src: seed-admin.js, check-race.js (P5-T03),
+                             seed.js, the demo store (P7-T05)
+  seed/                      its parts: data.js (only data), clock.js, admin.js
+                             (shared with seed-admin.js), accounts.js, store.js,
+                             orders.js, conflicts.js
 ```
 
 - **`routes.js` is one file, not a folder.** Each module owns its endpoints (`<entity>.routes.js`); the root file only decides the prefix of each module. A `routes/` folder would organise by type and contradict "by business module". It can become `routes/index.js` if it ever grows.
@@ -1425,6 +1429,39 @@ At the learner's request the mentor wrote the whole task; points marked "(review
 **Verification**
 - Mentor: 155 checks over HTTP on a temporary local MongoDB, with real simultaneous requests, and the permissions collection. The review added 220 of its own. **Not** in the Postman app. On Atlas only: both unique indexes exist, and the seeded requests can be read.
 - Learner still to confirm in Postman: a second request while one is open -> `409`; reject without a reason -> `400`; a refund before mark-paid -> `409`; another customer's order -> `404`.
+
+### Full seed script (P7-T05)
+At the learner's request the mentor wrote the whole task; points marked "(review)" come from an independent review. Sources: Node.js 24 docs ("Test runner": mock timers with `apis: ['Date']`; `util.parseArgs`), Mongoose docs (`Model.init()`), Resend docs ("Send Test Emails"), MongoDB Manual (`transactionLifetimeLimitSeconds`).
+
+**Two commands**
+- `npm run seed` adds what is missing and changes nothing else.
+- `npm run seed -- --wipe=<database name>` deletes everything first.
+- `seed:admin` stays for a real store. Both use the same `ensureAdmin`.
+
+**Everything goes through the Zod schemas and the services of the app.** So the stock, the coupon uses and the audit log are right without any code that counts them. The only direct write is the wipe. Rejected: inserting orders directly, which is faster but needs a second copy of the stock and audit rules.
+
+**The dates come from a pretend clock** (`seed/clock.js`): each step runs as if it were that day, so `createdAt`, the history, the order number and the audit log all agree. Rejected: correcting the dates afterwards, which is a direct write to many places that must match.
+- Cost: a test tool in a script, and a trap. A schema default of `Date.now` keeps the real clock, so the two history defaults are now `() => new Date()`. Write new models like that.
+- The clock is one for the whole process, so steps cannot run side by side.
+
+**No email can leave:** `disableEmails()` in `sendEmail.js`, a switch that the server never uses and that refuses in production. Rejected: a wrong API key in `.env`, which depends on nobody forgetting it.
+
+**The wipe:** production refused, the database name typed by hand and compared, name and host printed first, one transaction. It deletes documents, not the database, so the indexes stay, the Atlas Search index too.
+
+**On a clash with other data it stops before writing anything** and names every clash. Rejected: adapting to what is there, which gives a store that is half demo.
+
+**What is already there is found by email, SKU, name, code and address label;** an order by its customer and its exact time. So demo data that somebody deleted, or an address they renamed, comes back on the next run.
+
+**`SEED_ADMIN_EMAIL` may not be a demo email (review).** It was accepted, and Mona became an admin.
+
+**It is slow on a far database, and it says so (review).** Over 1,000 small requests one after the other: about 7 seconds on a local database, 8.5 minutes on Atlas at 360 ms a trip (measured before the reads were reduced by about 14%). The orders print their progress. Rejected: placing orders side by side, because their stock changes would be out of order in the audit log.
+
+**Verification**
+- Mentor: 1,105 checks on a temporary local MongoDB (second run, refusals, wipe, conflicts, every role over HTTP, the permissions collection and `check:race` on seeded data), and 9 kills in the middle, each finished by the next run. The review killed it at 14 other places.
+- On the learner's Atlas cluster: one full run on a new database, all four roles can log in, search works.
+
+**Impact on other tasks**
+- A new model must be imported by the seed (directly or through a service), or the wipe does not know it.
 
 ## Open (the learner decides during `/plan-task`)
 - Nothing open now.

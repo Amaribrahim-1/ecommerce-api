@@ -254,3 +254,72 @@ With one field for all three, "delivered and paid" would be lost as soon as some
 
 **Impact on other tasks**
 - Frontend: "Refuse" must ask for a reason, or it gets `400`.
+
+## 2026-12-31 - P7-T05 Full seed script
+
+The learner asked the mentor to write the whole task and explain it from zero. Decisions: `docs/02-decisions.md`, "Full seed script (P7-T05)".
+
+**The whole task in one story**
+- Somebody downloads the project. The database is empty: no products, no orders, no accounts. Every page is blank, and there is nothing to try.
+- One command, `npm run seed`, plays three months of a small store: people register, buy, cancel and return. After it, every page has something on it.
+
+**What happens when you run it, step by step** (`scripts/seed.js`)
+1. Is this production? Then stop.
+2. Read the options and the passwords from `.env`. Anything missing stops it here, before the database is touched.
+3. Turn the emails off.
+4. Connect, and print the name of the database.
+5. Wait until the unique indexes are ready.
+6. Wipe, only if it was asked with the right name.
+7. Look for data that would be in the way. Found some? Say what, and stop with nothing written.
+8. Add the accounts, the products with their stock, the delivery zones, the coupons, then the orders.
+9. Print who can log in.
+
+**The heart of the task: three ideas**
+
+*1. Go through the front door.* The easy way is to insert 18 orders straight into the database. Then the stock does not go down, the coupon is not counted and the audit log is empty. The seed calls `placeOrder`, `shipOrder` and the others instead, exactly as the API does.
+
+*2. Change the clock, not the dates.* `placeOrder` writes today's date. To get an order from 75 days ago, `runAt(time, action)` makes `new Date()` answer "75 days ago" while the action runs. Every date of that order is then right by itself.
+
+*3. Run it twice, get one store.* A script like that is **idempotent**. Before each thing it asks "is it there already?", and it asks with something that never changes: the email, the SKU, the coupon code.
+
+**Questions the learner asked**
+
+| Question | Answer |
+|---|---|
+| The frontend already has demo data. What is the difference? | `seed:demo` in the frontend repo adds categories and 30 products, through a running API and an existing staff account. This one starts from nothing and makes a whole store: accounts, zones, coupons, orders of the last 75 days, returns |
+| Who has to run it? | Whoever wants the demo store, once for each new database. The app works without it |
+| Where? | On a new database (another name at the end of `MONGODB_URI`). On one with other products and zones it finds a clash and stops |
+
+**How it is built, file by file**
+1. `seed/data.js`: only data. Change the store here.
+2. `seed/clock.js`: `runAt`.
+3. `seed/admin.js`, `accounts.js`, `store.js`: people, shelves, zones and coupons.
+4. `seed/orders.js`: `STEPS` says for each step when it is due and which service does it; `buildTimeline` puts the steps of all orders in the order of time.
+5. `seed/conflicts.js`: reads only.
+6. `common/email/sendEmail.js`: `disableEmails`.
+
+**Traps**
+- `default: Date.now` in a schema keeps the real clock, because it holds the function itself. `() => new Date()` asks again each time.
+- `npm run seed --wipe=shop` without the `--` in the middle: npm takes the option, the script never sees it.
+- A killed run leaves an open transaction. The next run may wait up to a minute and a half.
+
+**Review (`/review-task`, 2026-12-31, a reviewer that had not seen the code before): "Ready" after fixes.** No wrong data. Fixed:
+- It said "about a minute" and took 8.5 on Atlas, most of it in silence. The code was not slow, the road was long: more than 1,000 requests x 0.36 s. Now it says the truth and shows its progress.
+- The same five customers were read about a hundred times. Now once each.
+- `SEED_ADMIN_EMAIL` equal to a demo email made a customer an admin.
+
+**Verification**
+- Mentor: 1,105 checks and 9 kills on a temporary local MongoDB, then one real run on Atlas.
+- Learner still to confirm: run `npm run seed` again on the same database and see "0 added" on every line.
+
+**Concepts to study**
+- **Idempotent** scripts.
+- **Round trips:** why 1,000 fast requests can be slow.
+- **Dry checks first:** find every problem before the first write.
+
+**Open questions for the learner**
+- Why are the steps of all the orders sorted by time, and not one order after the other?
+- What would go wrong if the wipe deleted the database and not only the documents?
+
+**Impact on other tasks**
+- P7-T06: the README explains both commands.
