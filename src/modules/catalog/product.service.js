@@ -1,6 +1,7 @@
 import mongoose from 'mongoose';
 import { AppError } from '../../common/errors/AppError.js';
 import { buildMergePatchUpdate } from '../../common/utils/buildMergePatchUpdate.js';
+import { escapeRegex } from '../../common/utils/escapeRegex.js';
 import { recordAudit } from '../audit/auditLog.service.js';
 import {
   AUDIT_ACTIONS,
@@ -511,12 +512,24 @@ export const getStaffProduct = async ({ id }) => {
   return toStaffProduct(product, variants);
 };
 
+// The ?q= of the staff list: the text anywhere in the title, or in the SKU of
+// one of the variants, ignoring case. A regex, not the MongoDB Search index of
+// the store: staff type a piece of a SKU ("-BLK"), and a new product must show
+// at once, while the search index is built in the background. No index serves
+// it, which is fine for the staff list of a small catalog.
+const buildStaffSearch = async (q) => {
+  const pattern = { $regex: escapeRegex(q), $options: 'i' };
+  const productIds = await Variant.distinct('productId', { sku: pattern });
+
+  return [{ title: pattern }, { _id: { $in: productIds } }];
+};
+
 // GET /admin/products: one page of all products, hidden ones included, each
 // with its category and all its variants.
-// Filters (optional, validated by listStaffProductsQuerySchema): isActive and
-// categoryId. Returns data only; the controller builds the "meta".
+// Filters (optional, validated by listStaffProductsQuerySchema): q, isActive
+// and categoryId. Returns data only; the controller builds the "meta".
 export const listStaffProducts = async (query) => {
-  const { page, limit, isActive, categoryId } = query;
+  const { page, limit, q, isActive, categoryId } = query;
 
   const skip = (page - 1) * limit;
 
@@ -525,6 +538,7 @@ export const listStaffProducts = async (query) => {
   const filter = {};
   if (isActive !== undefined) filter.isActive = isActive;
   if (categoryId !== undefined) filter.categoryId = categoryId;
+  if (q !== undefined) filter.$or = await buildStaffSearch(q);
 
   // Newest first; _id breaks ties, so no product repeats or goes missing
   // between pages. The two queries do not depend on each other, so they run in

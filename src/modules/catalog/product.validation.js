@@ -244,7 +244,7 @@ export const listProductsQuerySchema = z
       (query.q === undefined ? DEFAULT_PRODUCT_SORT : DEFAULT_SEARCH_SORT),
   }));
 
-// GET /admin/products (staff). Both filters are optional; without isActive the
+// GET /admin/products (staff). Every filter is optional; without isActive the
 // list holds the active and the hidden products.
 export const listStaffProductsQuerySchema = z.object({
   ...paginationSchema.shape,
@@ -257,6 +257,15 @@ export const listStaffProductsQuerySchema = z.object({
       falsy: ['false'],
       case: 'sensitive',
       error: 'isActive must be true or false',
+    })
+    .optional(),
+  // Part of a title or of a SKU. Same limits as the public q, but a different
+  // search: this one finds any part of the text, hidden products included.
+  q: requiredString('q')
+    .trim()
+    .min(1, { error: 'q cannot be empty' })
+    .max(PRODUCT_SEARCH_MAX, {
+      error: `q must be at most ${PRODUCT_SEARCH_MAX} characters long`,
     })
     .optional(),
   // The id, not the slug: the same field name staff send when they create or
