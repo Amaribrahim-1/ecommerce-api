@@ -20,12 +20,16 @@ import { orderAdminRouter } from './modules/orders/order.admin.routes.js';
 import { myReturnRequestRouter } from './modules/returns/returnRequest.me.routes.js';
 import { returnRequestAdminRouter } from './modules/returns/returnRequest.admin.routes.js';
 import { reportAdminRouter } from './modules/reports/report.admin.routes.js';
+import { docsRouter } from './docs/docs.routes.js';
 
 // The root router, mounted under /api/v1 in app.js. It only decides the prefix
 // of each module; every module owns its endpoints in <entity>.routes.js and is
 // mounted here with its prefix only (app.js adds /api/v1, the module adds the
 // rest of the path).
 export const apiRouter = Router();
+
+// The API documentation: /api/v1/docs (Swagger UI) and /api/v1/docs/openapi.json.
+apiRouter.use('/docs', docsRouter);
 
 apiRouter.get('/health', (req, res) => {
   sendSuccess(res, 200, null);
