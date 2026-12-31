@@ -6,7 +6,11 @@ import {
 } from '../audit/auditLog.constants.js';
 import { recordAudit } from '../audit/auditLog.service.js';
 import { ORDER_STATUSES } from '../orders/order.constants.js';
-import { getMyOrder, isOrderPaid } from '../orders/order.service.js';
+import {
+  findPaymentStatuses,
+  getMyOrder,
+  isOrderPaid,
+} from '../orders/order.service.js';
 import {
   OPEN_RETURN_STATUSES,
   PREVIOUS_RETURN_STATUS,
@@ -52,12 +56,15 @@ const toCustomerReturnRequest = (returnRequest) => ({
 // What toStaffReturnRequest needs in userId.
 const CUSTOMER_CONTACT = { path: 'userId', select: 'name email phone' };
 
-// One request as staff see it: the same, plus who asked and which staff member
-// did each step. The phone is here even in the list, unlike the orders queue:
+// One request as staff see it: the same, plus who asked, which staff member did
+// each step, and whether the order is paid (only a paid order can be refunded). The phone is here even in the list, unlike the orders queue:
 // staff call the customer to collect the items, and a request has no page of its
 // own. userId must be populated; null = the account no longer exists.
-const toStaffReturnRequest = (returnRequest) => ({
+const toStaffReturnRequest = (returnRequest, paymentStatuses) => ({
   ...toCustomerReturnRequest(returnRequest),
+  // null: the order no longer exists.
+  orderPaymentStatus:
+    paymentStatuses.get(String(returnRequest.orderId)) ?? null,
   customer: returnRequest.userId && {
     _id: returnRequest.userId._id,
     name: returnRequest.userId.name,
@@ -69,6 +76,17 @@ const toStaffReturnRequest = (returnRequest) => ({
     by: entry.by,
   })),
 });
+
+// Staff views of several requests, with one query for their orders.
+const toStaffReturnRequests = async (returnRequests) => {
+  const paymentStatuses = await findPaymentStatuses(
+    returnRequests.map(({ orderId }) => orderId),
+  );
+
+  return returnRequests.map((returnRequest) =>
+    toStaffReturnRequest(returnRequest, paymentStatuses),
+  );
+};
 
 // 409 unless the order was delivered and its return window is still open.
 const ensureReturnable = (order) => {
@@ -262,7 +280,10 @@ export const listReturnRequests = async ({ status, page, limit }) => {
   // The customers of the whole page in one more query, not one for each request.
   await ReturnRequest.populate(returnRequests, CUSTOMER_CONTACT);
 
-  return { returnRequests: returnRequests.map(toStaffReturnRequest), total };
+  return {
+    returnRequests: await toStaffReturnRequests(returnRequests),
+    total,
+  };
 };
 
 // Called only after a conditional update matched nothing, to choose the answer.
@@ -410,5 +431,6 @@ export const updateReturnRequest = async (actor, returnRequestId, changes) => {
     ? await moveReturnRequest(actor, returnRequestId, changes)
     : await confirmRefund(actor, returnRequestId);
 
-  return toStaffReturnRequest(returnRequest);
+  const [staffReturnRequest] = await toStaffReturnRequests([returnRequest]);
+  return staffReturnRequest;
 };

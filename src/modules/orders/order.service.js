@@ -696,6 +696,18 @@ export const isOrderPaid = async (orderId, { session }) => {
   }).session(session);
 };
 
+// The payment status of each of these orders, as a Map of orderId -> status. One
+// query, for a whole page of return requests (returns).
+export const findPaymentStatuses = async (orderIds) => {
+  const orders = await Order.find({ _id: { $in: orderIds } })
+    .select('paymentStatus')
+    .lean();
+
+  return new Map(
+    orders.map(({ _id, paymentStatus }) => [String(_id), paymentStatus]),
+  );
+};
+
 // Is one of these variants in an order that can still be cancelled? Asked by
 // deleteProduct (catalog), so what "can still be cancelled" means stays here.
 // Use the answer in an if: exists() gives { _id } or null.
