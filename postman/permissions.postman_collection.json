@@ -5778,7 +5778,7 @@
               "response": []
             },
             {
-              "name": "Price 12000, stock 8",
+              "name": "Price 12000, stock 9",
               "event": [
                 {
                   "listen": "test",
@@ -5790,7 +5790,7 @@
                       "// returned one did not: staff put it back with a stock adjustment, if at all.",
                       "pm.test('only the allowed changes happened', () => {",
                       "  const [variant] = pm.response.json().data.product.variants;",
-                      "  pm.expect([variant.price, variant.stock]).to.eql([12000, 8]);",
+                      "  pm.expect([variant.price, variant.stock]).to.eql([12000, 9]);",
                       "});"
                     ]
                   }
@@ -6038,7 +6038,7 @@
               "response": []
             },
             {
-              "name": "Admin takes the last 4 units out",
+              "name": "Admin takes the last 5 units out",
               "event": [
                 {
                   "listen": "test",
@@ -6065,7 +6065,7 @@
                 "header": [],
                 "body": {
                   "mode": "raw",
-                  "raw": "{\n  \"change\": -4,\n  \"reason\": \"correction\"\n}",
+                  "raw": "{\n  \"change\": -5,\n  \"reason\": \"correction\"\n}",
                   "options": {
                     "raw": {
                       "language": "json"
