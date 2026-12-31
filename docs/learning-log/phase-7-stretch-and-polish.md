@@ -185,3 +185,72 @@ The learner asked the mentor to write the whole task and explain it from zero. D
 
 **Impact on other tasks**
 - P7-T05: the seed needs some low stock, or this page is empty.
+
+## 2026-12-31 - P7-T04 Return requests
+
+The learner asked the mentor to write the whole task and explain it from zero. Decisions: `docs/02-decisions.md`, "Return requests (P7-T04)".
+
+**The whole task in one story**
+- Mona bought 2 pairs of shoes and 1 shirt. One pair is too small, and she wants to give it back.
+- She writes which items and why. Hoda, who works in the store, says yes or no. The shoes arrive. Hoda gives the money back by hand.
+- The API only **writes down** these steps. It moves no money and puts nothing back in stock.
+
+**Three separate questions, three separate states**
+
+| Question | Field | Values |
+|---|---|---|
+| Where are the goods? | `status` | requested, approved, rejected, received |
+| Where is the money? | `refundStatus` | not_required, pending, refunded_manually |
+| What happened to the order? | the order's own fields | never changed here |
+
+With one field for all three, "delivered and paid" would be lost as soon as something came back.
+
+**What happens when Mona presses "return", step by step** (`requestReturn`)
+1. `getMyOrder` reads the order with her id in the filter. Another customer's order -> `404`.
+2. `ensureReturnable`: is it delivered, and is it not too late? Else `409`.
+3. `ensureBought`: is every item in the order, and not more than she bought? Else `400`, with one message for each wrong line.
+4. Her earlier requests for this order are read. One still open? `409`.
+5. `ensureUnitsLeft`: what came back before + what she asks now must not pass what she bought. Else `409`.
+6. The request is saved.
+
+**What happens when Hoda moves it** (`moveReturnRequest`)
+1. `PREVIOUS_RETURN_STATUS` says where the request must be now. For `approved` that is `requested`.
+2. One update: "find this request **if it is still** `requested`, and make it `approved`".
+3. Nothing found? Either it does not exist (`404`) or somebody moved it already (`409`).
+4. The audit entry, in the same transaction.
+5. `received` also makes the refund `pending`: the shoes are back, so the store owes the money.
+
+**The heart of the task: two people at the same moment**
+- Two requests together: both read "nothing is open", both pass the `if`, both are saved. An `if` in JavaScript cannot stop that; a **unique index** can, because the database checks it while it saves.
+- The index must allow many closed requests and one open one. A **partial** index does that: it holds only the documents that match a condition.
+- One hole is left. Mona asks for 2 of 3 on her phone and on her laptop. The laptop's request is saved, approved and received while the phone's is still on its way. Nothing is open, so the first index says nothing, and 4 of 3 come back. The answer is `numberInOrder`: both want to be "request number 2", and only one can.
+
+**Questions the learner asked**
+
+| Question | Answer |
+|---|---|
+| What is `flatMap` in `ensureBought`? | `map` must give something for every line; we want only the errors. In `flatMap` each line gives an array, and the arrays are joined: `[]` = "this line is fine, add nothing", `[error]` = add one. It is a filter and a map in one step |
+| What does `!order.returnableUntil` mean? | "There is no last day". It happens only when somebody moved the order to delivered by hand. Without this check it would pass, because `new Date() > undefined` is `false` |
+| What is `findPage`? | One page of requests plus how many there are in total. Its own function, because the customer's list and the staff's list differ only in the filter |
+| What does `moveReturnRequest` do? | The five steps above |
+
+**Review (`/review-task`, 2026-12-31, a reviewer that had not seen the code before): "Ready".** Improved after it:
+- A refund could be confirmed for an order whose cash was never recorded. Now `409` until it is marked as paid.
+- The number of a request was a count. After one delete by hand the order was locked for ever. Now it is the highest number plus one.
+- **An improvement that was taken back:** letting staff reject an approved request. It looked like one word in a list, but it broke "one of two staff members wins". A small change in the allowed moves can open a race.
+
+**Verification**
+- Mentor: 155 checks on a temporary local MongoDB; reviewer: 220. **Not** in the Postman app.
+- Learner still to confirm in Postman: see the decisions entry.
+
+**Concepts to study**
+- **Check, then act:** why the check must be inside the write.
+- **Partial unique indexes.**
+- **State machines:** a list of the allowed moves, and everything else refused.
+
+**Open questions for the learner**
+- A request is `requested` and staff send `received`. What is the answer, and which of the five steps gives it?
+- Why does a transaction not solve the phone and laptop story?
+
+**Impact on other tasks**
+- Frontend: "Refuse" must ask for a reason, or it gets `400`.

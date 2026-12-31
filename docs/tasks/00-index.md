@@ -92,7 +92,7 @@ These apply to every task, so the task files do not repeat them.
 | [x] | P7-T01 | Order emails | P6-T04, P2-T07 |
 | [x] | P7-T02 | Sales summary report | P6-T03 |
 | [x] | P7-T03 | Low-stock report | P3-T05 |
-| [ ] | P7-T04 | Return requests (recording only) | P6-T03 |
+| [x] | P7-T04 | Return requests (recording only) | P6-T03 |
 | [ ] | P7-T05 | Full seed script | P6-T05 |
 | [ ] | P7-T06 | README, final ERD, Postman export | P7-T05 |
 

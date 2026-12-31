@@ -262,6 +262,12 @@ src/
                              report.service.js, report.controller.js,
                              report.admin.routes.js (P7-T02). Reads the models
                              of other modules; it has no model of its own
+    returns/                 returnRequest.constants.js, returnRequest.model.js,
+                             returnRequest.validation.js, returnRequest.service.js,
+                             returnRequest.controller.js,
+                             returnRequest.me.routes.js (a customer's own requests),
+                             returnRequest.admin.routes.js (P7-T04). Reads orders
+                             through their service; orders never imports it
     ...
 scripts/                     seed and other scripts, outside src
 ```
@@ -1380,6 +1386,45 @@ At the learner's request the mentor wrote the whole task; points marked "(review
 **Impact on other tasks**
 - **P7-T05 (seed):** include low stock, one hidden variant and one hidden product, so this report has something to show.
 - **P7-T06 (README):** `LOW_STOCK_THRESHOLD`, `ORDER_RATE_LIMIT_MAX` and `ORDER_RATE_LIMIT_WINDOW_MINUTES` are new settings. All have defaults.
+
+### Return requests (P7-T04)
+At the learner's request the mentor wrote the whole task; points marked "(review)" come from an independent review. Sources: MongoDB Manual ("Partial Indexes", "Unique Indexes"), Mongoose docs (indexes, `findOneAndUpdate`), Zod docs (`refine`). Mongoose 9.12.3 and Zod 4.6.7 are installed.
+
+**Endpoints**
+- `POST /users/me/orders/:id/return-requests` with `{ items: [{ variantId, quantity }], reason }` -> `201`.
+- `GET /users/me/return-requests`: `page`, `limit`, optional `orderId`.
+- `GET /admin/return-requests` (admin, order operator): `page`, `limit`, optional `status`.
+- `PATCH /admin/return-requests/:id` (admin, order operator) with `{ status, rejectionReason? }` **or** `{ refundStatus: "refunded_manually" }`.
+
+**Three states that never mix.** The goods (`status`), the money (`refundStatus`) and the order. The order, its payment and the stock are never changed: the order is a receipt, and a person decides whether a returned item can be sold again. Tables: `docs/design/order-state-machine.md`, section 3.
+
+**One open request for each order, kept by the database:** a partial unique index on `orderId` for `requested` and `approved`. Rejected: only an `if`. In a test two requests sent together both passed it.
+
+**Never more units back than were bought, over all the requests.** Every request that is not rejected counts.
+- The first index is not enough: a request can be created **and closed** between our read and our insert. So each request has a `numberInOrder` (1, 2, 3...) with its own unique index. Two requests that read the same past want the same number, and one is refused. Without it, a test got 4 units back of 3 bought.
+- Rejected: a transaction (it does not notice a new document), or a lock on the order (it would change the order).
+- The number is the highest one plus one, not the count (review). After a delete by hand in Atlas, the count gave a number that was taken, and the order could never be returned again.
+- Cost: a hidden field and one more index.
+
+**Too many units -> `400` when it is more than was bought, `409` when earlier returns are the reason.** The first request could never be right; the second would have been right before.
+
+**The window:** `RETURN_WINDOW_DAYS` (14 by default) x 24 hours after `shipment.deliveredAt`. The order carries the result as `returnableUntil`, calculated on every read, and the same value is checked. Rejected: saving it on the order, so a change of the setting would not touch old orders. An order without `deliveredAt` (moved by hand) -> `409`, contact the store.
+
+**A rejection needs a reason, and the customer reads it.** The same rule as a cancellation by staff.
+
+**A refund is confirmed only when the order is marked as paid (review).** Else `409`. Before, staff could give back money that the store had never recorded. Checked inside the transaction, so the refused change is undone.
+
+**An `approved` request can only become `received` (known gap).** If the customer keeps the items, it stays open and blocks another return of that order. Allowing "reject" from `approved` was tried and taken back: when one staff member approves and another one rejects at the same moment, both would succeed one after the other, and the rejection would silently win. It needs the client to say which status it saw.
+
+**The customer never sees staff ids; staff see the customer's phone in the list,** because they call to collect the items and a request has no page of its own.
+
+**Audit:** `return_request.status_changed` and `return_request.refund_status_changed`. Creating a request is not audited: the request itself says who and when. **No email:** not in the task. If one is added, the customer's reason must stay out of it (P7-T01).
+
+**Differences from the frontend's mock:** `rejectionReason` is required to reject; the customer's history has no `by`; two audit actions instead of one; new fields `returnableUntil`, `rejectionReason`, `statusLabel`, `refundStatusLabel`, `byRole`; new `409` answers (no units left, order not paid, try again).
+
+**Verification**
+- Mentor: 155 checks over HTTP on a temporary local MongoDB, with real simultaneous requests, and the permissions collection. The review added 220 of its own. **Not** in the Postman app. On Atlas only: both unique indexes exist, and the seeded requests can be read.
+- Learner still to confirm in Postman: a second request while one is open -> `409`; reject without a reason -> `400`; a refund before mark-paid -> `409`; another customer's order -> `404`.
 
 ## Open (the learner decides during `/plan-task`)
 - Nothing open now.
