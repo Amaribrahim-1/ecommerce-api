@@ -1,4 +1,8 @@
 import { z } from 'zod';
+import {
+  DATE_RANGE_ORDER_ERROR,
+  isDateRangeInOrder,
+} from '../../common/validators/dateRange.js';
 import { isoDateTime } from '../../common/validators/isoDateTime.js';
 import { paginationSchema } from '../../common/validators/paginationSchema.js';
 import { objectIdSchema } from '../../common/validators/objectIdSchema.js';
@@ -19,8 +23,4 @@ export const listAuditLogsQuerySchema = z
     from: isoDateTime('from').optional(),
     to: isoDateTime('to').optional(),
   })
-  // A range that ends before it starts is a client mistake, not an empty page.
-  .refine((query) => !query.from || !query.to || query.from <= query.to, {
-    error: 'from must not be after to',
-    path: ['from'],
-  });
+  .refine(isDateRangeInOrder, DATE_RANGE_ORDER_ERROR);

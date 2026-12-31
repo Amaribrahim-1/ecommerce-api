@@ -1,4 +1,8 @@
 import { z } from 'zod';
+import {
+  DATE_RANGE_ORDER_ERROR,
+  isDateRangeInOrder,
+} from '../../common/validators/dateRange.js';
 import { isoDateTime } from '../../common/validators/isoDateTime.js';
 import { objectIdSchema } from '../../common/validators/objectIdSchema.js';
 import { optionalText } from '../../common/validators/optionalText.js';
@@ -93,11 +97,7 @@ export const listOrdersQuerySchema = z
       })
       .default(DEFAULT_ORDER_QUEUE_SORT),
   })
-  // A range that ends before it starts is a client mistake, not an empty page.
-  .refine(({ from, to }) => !from || !to || from <= to, {
-    error: 'from must not be after to',
-    path: ['from'],
-  })
+  .refine(isDateRangeInOrder, DATE_RANGE_ORDER_ERROR)
   // Both say which customer. With Mona's email and Ali's id, listOrders would use
   // one and ignore the other without telling anyone, so the two together are 400.
   // The condition reads "at least one of them is missing".
