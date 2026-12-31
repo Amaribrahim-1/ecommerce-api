@@ -253,7 +253,9 @@ src/
                              order.service.js, order.controller.js,
                              order.routes.js (P5-T01), order.me.routes.js (a
                              customer's own orders, /users/me/orders, P5-T04),
-                             order.admin.routes.js (P6-T01)
+                             order.admin.routes.js (P6-T01),
+                             orderEmail.service.js (the text of the order
+                             emails, P7-T01)
     ...
 scripts/                     seed and other scripts, outside src
 ```
@@ -1282,6 +1284,39 @@ The learner accepted the first three proposals (marked below). At their request 
 - **Phase 7 and 8:** every new endpoint adds its row and its request.
 - **P7-T05 (seed):** the collection creates its own four accounts and does not need the seed.
 - **P7-T06:** `postman/` exists; the main collection goes next to it.
+
+### Order emails (P7-T01)
+At the learner's request the mentor wrote the whole task. The learner read it, asked about four points, and then an independent review found the problems marked "(review)". Sources: the installed `resend` 6.41.0 (it returns `{ data, error }`), Resend docs ("Errors", "Account Quotas and Limits", "Rate Limit"), Mongoose 9.12.3 (`populate` uses the session of its query), Node.js docs ("Events").
+
+**Four emails, one for each of these steps:** placed, shipped, delivered, cancelled (by the customer or by staff). Nothing for accepted, packing or paid, and nothing for a refused step. The text is in `orders/orderEmail.service.js`; `order.service.js` only says that a step happened.
+
+**Sent after the transaction, never inside it.** The callback of a transaction may run more than once, and an email cannot be undone. With the send moved inside on purpose, 60 orders gave 448 emails instead of 60.
+
+**A direct call from the service, not an `EventEmitter`.** Reading `placeOrder` shows that it sends an email. Rejected: an emitter. It keeps orders and emails apart, which pays off with several listeners; here there is one, and it would hide the flow without making the email any safer.
+
+**Not awaited, so `sendOrderEmail` must never reject.** The customer does not wait for Resend, and a failed email cannot fail an order that is already saved. Nobody would catch its error, and an unhandled rejection stops the server (`server.js`), so everything is inside its `try`.
+- Known limit, accepted for the MVP: one try only. An email is lost when Resend is down, when many are sent at once (`429`), or when the server stops at that moment. The full fix is a queue or an outbox.
+
+**No text written by the customer goes into an email (review).** Not the name, and not their own cancel reason; the reason is shown only when staff wrote it. Register does not prove that an address belongs to the person, so anyone could register someone else's address and make the store send them a phishing link. This replaces the note in P6-T04 that the reason can go in the email: only the staff's reason can.
+- **`POST /orders` has a rate limit (review):** 10 requests in 15 minutes for each customer account (`ORDER_RATE_LIMIT_MAX`, `ORDER_RATE_LIMIT_WINDOW_MINUTES`), then `429`. Refused orders count too. By account and not by IP: many customers can share an IP, and this route always knows the account. Without it, one customer used up a quota of 100 emails in two seconds, and then the password reset of everybody else failed.
+- Known gap: several accounts can still do it slowly. The full fix is verifying the email at register, outside the MVP.
+
+**The order is read again inside the transaction, not after it (review).** `findOrderWithCustomer` is now the last step of every staff change. This replaces "answer with `getOrder` after the transaction" (P6-T01, P6-T02, P6-T04). When that read failed, the order was already shipped, the client got `500`, and the second try got `409`: the email could never be sent. Now everything is undone and the second try works.
+
+**The log says why an email failed (review):** Resend's name, status and message, with every email address replaced by `<email>`. The name alone is not enough: `validation_error (403)` is both "test sender" and "domain not verified".
+- With `onboarding@resend.dev`, every customer except the owner of the Resend account gives such a line. That is expected.
+
+**Text:** plain, as in P2-T07. Money through `Intl.NumberFormat`, time through `Intl.DateTimeFormat` with `Africa/Cairo`. For display only. The line about paying in cash is left out when the total is 0.
+
+**Verification**
+- Mentor: 40 checks over HTTP on a temporary local MongoDB with real transactions and a fake Resend, with failures put in on purpose. **Not** on Atlas, not with a real email, and not in the Postman app.
+- Learner still to confirm: an order from an account with the Resend owner's address, and its email in the inbox.
+
+**Impact on other tasks**
+- **P7-T04 (returns):** the reason of a return is written by the customer, so it never goes into an email.
+- **P7-T05 (seed):** orders made through the services send real emails. Use `delivered@resend.dev` addresses, or an invalid key while seeding.
+- **P7-T06 (README):** list the known limits above.
+- `npm run check:race` sends emails to `@example.com`, which Resend's test sender refuses. Do not run it with a verified domain.
 
 ## Open (the learner decides during `/plan-task`)
 - Nothing open now.
