@@ -1,6 +1,7 @@
 import mongoose from 'mongoose';
 import { AppError } from '../../common/errors/AppError.js';
 import { escapeRegex } from '../../common/utils/escapeRegex.js';
+import { config } from '../../config/index.js';
 import {
   AUDIT_ACTIONS,
   AUDIT_ENTITY_TYPES,
@@ -30,6 +31,19 @@ import {
 import { Order } from './order.model.js';
 import { sendOrderEmail } from './orderEmail.service.js';
 import { createOrderNumber } from './orderNumber.service.js';
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+// The last moment a return can be requested. It is here and not in the returns
+// module, because the customer sees it on the order, and returns already imports
+// orders: the other direction would be a circle. requestReturn reads it from the
+// answer of getMyOrder, so the date on the screen is the date that is checked.
+// undefined = not delivered yet, or moved to delivered by hand in the database.
+// Whole days of 24 hours from the moment of delivery, so the API still has no
+// opinion about when a day starts in Cairo.
+const getReturnDeadline = ({ shipment }) =>
+  shipment?.deliveredAt &&
+  new Date(shipment.deliveredAt.getTime() + config.returns.windowDays * DAY_MS);
 
 // One step of the journey, without the id of who did it.
 const toHistoryEntry = (entry) => ({
@@ -67,8 +81,9 @@ const toCustomerOrder = (order) => ({
   shippingFee: order.shippingFee,
   total: order.total,
   currency: order.currency,
-  // These two are absent until they happen: JSON leaves out undefined.
+  // These three are absent until they happen: JSON leaves out undefined.
   shipment: order.shipment,
+  returnableUntil: getReturnDeadline(order),
   cancellation: order.cancellation && {
     cancelledAt: order.cancellation.cancelledAt,
     cancelledByRole: order.cancellation.cancelledByRole,
@@ -670,6 +685,15 @@ export const markOrderPaid = async (actor, orderId) => {
   });
 
   return toStaffOrder(paidOrder);
+};
+
+// Did the store record the money of this order? Asked by confirmRefund (returns).
+// Use the answer in an if: exists() gives { _id } or null.
+export const isOrderPaid = async (orderId, { session }) => {
+  return await Order.exists({
+    _id: orderId,
+    paymentStatus: PAYMENT_STATUSES.PAID,
+  }).session(session);
 };
 
 // Is one of these variants in an order that can still be cancelled? Asked by

@@ -125,6 +125,15 @@ const envSchema = z
       .regex(/^\d+$/, 'must be a whole number, 0 or more')
       .transform(Number)
       .default(5),
+
+    // How many days after delivery a customer can ask for a return (P7-T04). Not
+    // z.coerce, for the same reason. It is read on every request, not saved on the
+    // order, so a new number counts for the orders already delivered too.
+    RETURN_WINDOW_DAYS: z
+      .string()
+      .regex(/^[1-9]\d{0,2}$/, 'must be a whole number from 1 to 999')
+      .transform(Number)
+      .default(14),
   })
   // Allowing every origin is acceptable on a developer machine only.
   .refine(
@@ -190,6 +199,9 @@ export const config = Object.freeze({
   }),
   reports: Object.freeze({
     lowStockThreshold: env.LOW_STOCK_THRESHOLD,
+  }),
+  returns: Object.freeze({
+    windowDays: env.RETURN_WINDOW_DAYS,
   }),
 });
 
