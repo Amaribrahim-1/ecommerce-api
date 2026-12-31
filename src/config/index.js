@@ -205,7 +205,7 @@ export const config = Object.freeze({
   }),
 });
 
-// First-admin credentials, used only by scripts/seed-admin.js. Kept out of the
+// First-admin credentials, used only by the seed scripts. Kept out of the
 // schema above on purpose: the running server never needs the admin password,
 // so these keys are optional for it and can be left out of the server's env
 // (least privilege). Read on demand and returned raw; the seed script checks
@@ -215,6 +215,13 @@ export const getSeedAdminConfig = () => ({
   email: process.env.SEED_ADMIN_EMAIL,
   phone: process.env.SEED_ADMIN_PHONE,
   password: process.env.SEED_ADMIN_PASSWORD,
+});
+
+// The password of every demo account of scripts/seed.js (P7-T05): staff and
+// customers. Their emails are not a secret, so they are in scripts/seed/data.js.
+// Outside the schema and raw, for the same reasons as the first admin.
+export const getSeedDemoConfig = () => ({
+  password: process.env.SEED_DEMO_PASSWORD,
 });
 
 // Settings of scripts/check-race.js only (P5-T03). Not in the schema above for
