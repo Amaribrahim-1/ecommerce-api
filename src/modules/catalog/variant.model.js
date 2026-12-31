@@ -109,4 +109,11 @@ const variantSchema = new mongoose.Schema(
 // product"; no separate productId index is needed.
 variantSchema.index({ productId: 1, size: 1, color: 1 }, { unique: true });
 
+// The low-stock report (P7-T03): active variants with stock up to a threshold,
+// lowest first, then by SKU. The keys are in that order, so the index finds the
+// variants and returns them already sorted: one page reads little more than its
+// own rows. Its cost: one more index to update on every stock change. Accepted,
+// because stock is written one variant at a time.
+variantSchema.index({ isActive: 1, stock: 1, sku: 1 });
+
 export const Variant = mongoose.model('Variant', variantSchema);

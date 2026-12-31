@@ -115,6 +115,16 @@ const envSchema = z
       .max(60)
       .default(15),
     ORDER_RATE_LIMIT_MAX: z.coerce.number().int().min(1).max(100).default(10),
+
+    // Low-stock report (P7-T03): a SKU with this many units or fewer is low,
+    // when the request does not say another number. 0 = only what is sold out.
+    // Not z.coerce: Number('') is 0, so a line left empty in .env would quietly
+    // mean "sold out only". This way the server stops and names the key.
+    LOW_STOCK_THRESHOLD: z
+      .string()
+      .regex(/^\d+$/, 'must be a whole number, 0 or more')
+      .transform(Number)
+      .default(5),
   })
   // Allowing every origin is acceptable on a developer machine only.
   .refine(
@@ -177,6 +187,9 @@ export const config = Object.freeze({
       windowMs: env.ORDER_RATE_LIMIT_WINDOW_MINUTES * 60 * 1000,
       limit: env.ORDER_RATE_LIMIT_MAX,
     }),
+  }),
+  reports: Object.freeze({
+    lowStockThreshold: env.LOW_STOCK_THRESHOLD,
   }),
 });
 

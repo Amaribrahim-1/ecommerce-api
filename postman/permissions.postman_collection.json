@@ -2611,6 +2611,40 @@
             "description": "Reports"
           },
           "response": []
+        },
+        {
+          "name": "GET /admin/reports/low-stock",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.variables.set('access', 'none=401 customer=403 catalog_manager=200 order_operator=403 admin=200');"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/admin/reports/low-stock?threshold=5",
+              "host": ["{{baseUrl}}"],
+              "path": ["admin", "reports", "low-stock"],
+              "query": [
+                {
+                  "key": "threshold",
+                  "value": "5"
+                }
+              ]
+            },
+            "description": "Reports"
+          },
+          "response": []
         }
       ]
     },

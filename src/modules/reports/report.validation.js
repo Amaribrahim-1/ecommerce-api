@@ -4,6 +4,8 @@ import {
   isDateRangeInOrder,
 } from '../../common/validators/dateRange.js';
 import { isoDateTime } from '../../common/validators/isoDateTime.js';
+import { paginationSchema } from '../../common/validators/paginationSchema.js';
+import { config } from '../../config/index.js';
 import { SALES_REPORT_MAX_DAYS } from './report.constants.js';
 
 const HOUR_MS = 60 * 60 * 1000;
@@ -27,3 +29,19 @@ export const salesReportQuerySchema = z
     error: `The range can be at most ${SALES_REPORT_MAX_DAYS} days`,
     path: ['to'],
   });
+
+const THRESHOLD_ERROR = 'Threshold must be a whole number, 0 or more';
+
+// GET /admin/reports/low-stock.
+export const lowStockQuerySchema = z.object({
+  ...paginationSchema.shape,
+  // Not positiveIntFromQuery: 0 is a real question here ("what is sold out?").
+  // And not z.coerce.number() with min(0): Number('') is 0, so an empty
+  // ?threshold= would quietly become "sold out only" instead of a 400.
+  // default() is used only when the key is missing, and as it is (a number).
+  threshold: z
+    .string({ error: THRESHOLD_ERROR })
+    .regex(/^\d+$/, { error: THRESHOLD_ERROR })
+    .transform(Number)
+    .default(config.reports.lowStockThreshold),
+});

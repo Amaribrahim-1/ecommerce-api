@@ -2,8 +2,14 @@ import { Router } from 'express';
 import { ROLES } from '../../common/constants/roles.js';
 import { validation } from '../../common/middlewares/validation.js';
 import { authenticate, authorize } from '../auth/auth.middleware.js';
-import { getSalesReportController } from './report.controller.js';
-import { salesReportQuerySchema } from './report.validation.js';
+import {
+  getSalesReportController,
+  listLowStockVariantsController,
+} from './report.controller.js';
+import {
+  lowStockQuerySchema,
+  salesReportQuerySchema,
+} from './report.validation.js';
 
 // The reports, mounted at /api/v1/admin/reports. Read only.
 export const reportAdminRouter = Router();
@@ -21,4 +27,12 @@ reportAdminRouter.get(
   authorize(ROLES.ADMIN),
   validation({ query: salesReportQuerySchema }),
   getSalesReportController,
+);
+
+// The router's guard is enough here: the catalog manager may see it too, because
+// they are the one who changes the stock.
+reportAdminRouter.get(
+  '/low-stock',
+  validation({ query: lowStockQuerySchema }),
+  listLowStockVariantsController,
 );

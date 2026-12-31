@@ -29,7 +29,7 @@ The order never changes, and the first refusal ends the request.
   - **id + owner:** the caller sends an id, and the service looks it up together with the owner. Someone else's id gets the same `404` as an id that does not exist.
 
 ## The matrix
-All paths start with `/api/v1`. 60 endpoints.
+All paths start with `/api/v1`. 61 endpoints.
 
 ### Health
 | Endpoint | No token | Customer | Catalog manager | Order operator | Admin | Ownership |
@@ -150,6 +150,7 @@ All paths start with `/api/v1`. 60 endpoints.
 | Endpoint | No token | Customer | Catalog manager | Order operator | Admin | Ownership |
 |---|---|---|---|---|---|---|
 | `GET /admin/reports/sales` | 401 | 403 | 403 | 403 | yes | - |
+| `GET /admin/reports/low-stock` | 401 | 403 | yes | 403 | yes | - |
 
 Not in the brief's table, and easy to get wrong:
 - **The admin is not allowed everywhere.** Addresses, cart, checkout and own orders are for customers only: an admin who wants to buy uses a customer account.

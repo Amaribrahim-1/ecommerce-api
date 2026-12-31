@@ -1,3 +1,5 @@
+import { Product } from '../catalog/product.model.js';
+import { Variant } from '../catalog/variant.model.js';
 import { ORDER_STATUSES, PAYMENT_STATUSES } from '../orders/order.constants.js';
 import { Order } from '../orders/order.model.js';
 
@@ -74,5 +76,55 @@ export const getSalesReport = async ({ from, to }) => {
     ordersByStatus,
     couponOrders: sumOf(keptGroups, 'couponOrders'),
     totalDiscount: sumOf(keptGroups, 'discount'),
+  };
+};
+
+// One row of the low-stock report. variant.productId must be populated with the
+// title. A variant without a size or a color has no such key in the answer.
+const toLowStockRow = ({ _id, productId, sku, size, color, stock }) => ({
+  variantId: _id,
+  productId: productId._id,
+  title: productId.title,
+  sku,
+  size,
+  color,
+  stock,
+});
+
+// One page of the variants with `threshold` units or fewer, the lowest first:
+// what to buy again. Only active variants of active products.
+// The category is not checked: hiding one is often for a season, and its products
+// are still managed, so their stock still matters to staff. This is not the
+// "can be bought" rule of the store, which reads the category too.
+export const listLowStockVariants = async ({ page, limit, threshold }) => {
+  // Whether a product is hidden is written on the product, not on its variants.
+  // So the hidden ones are read first (only their ids), and the filter
+  // leaves their variants out. Joining every low variant to its product
+  // ($lookup) gives the same rows, but reads all those products for every page.
+  const hiddenProductIds = await Product.distinct('_id', { isActive: false });
+  const filter = {
+    isActive: true,
+    stock: { $lte: threshold },
+    productId: { $nin: hiddenProductIds },
+  };
+
+  const [variants, total] = await Promise.all([
+    Variant.find(filter)
+      // Many variants share one stock number, and MongoDB may return equal ones
+      // in any order, so a row could show on two pages or on none. The SKU is
+      // unique, so with it the order is always the same.
+      .sort({ stock: 1, sku: 1 })
+      .skip((page - 1) * limit)
+      .limit(limit)
+      // The titles of the whole page in one more query, not one for each row.
+      .populate({ path: 'productId', select: 'title' }),
+    Variant.countDocuments(filter),
+  ]);
+
+  return {
+    // null = the product was deleted between the two reads (it takes its variants
+    // with it), so its row is left out.
+    variants: variants.filter(({ productId }) => productId).map(toLowStockRow),
+    total,
   };
 };

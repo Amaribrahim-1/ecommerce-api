@@ -98,7 +98,7 @@ Hiding a product is `isActive: false` (its variants are not touched). DELETE rem
 | initialStockSet | Boolean | default `false`; set by the same conditional update that adds the `initial_stock` (P3-T05), so "only once" is atomic; every other adjustment requires it. Queried with `{ $ne: true }` because variants saved before P3-T05 do not have the field |
 | isActive | Boolean | default `true` |
 
-Indexes: `sku` unique; `{ productId, size, color }` **unique** (no two variants of one product with the same size and color). This compound index also serves "all variants of a product" (`productId` is its prefix), so no separate `productId` index is needed. A missing `size` or `color` is indexed as `null`, so a product can have only one variant without a size (MongoDB Manual, Unique Indexes): that is the rule we want.
+Indexes: `sku` unique; `{ productId, size, color }` **unique** (no two variants of one product with the same size and color). This compound index also serves "all variants of a product" (`productId` is its prefix), so no separate `productId` index is needed. A missing `size` or `color` is indexed as `null`, so a product can have only one variant without a size (MongoDB Manual, Unique Indexes): that is the rule we want. `{ isActive, stock, sku }` serves the low-stock report (P7-T03).
 
 Variants are added and edited one by one under their product (P3-T04): a new variant writes `variant.created` (initial price), a price change writes `variant.price_changed` (before/after); size, color and `isActive` changes are not audited.
 
