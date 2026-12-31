@@ -2,7 +2,20 @@
 // entry and never touch the AuditLog model, so the rules of the log (which
 // fields, never edited) live in one place. Dependencies go one way: users,
 // catalog, orders... import this file; this module imports none of them.
+import mongoose from 'mongoose';
+import { AUDIT_ENTITY_TYPES } from './auditLog.constants.js';
 import { AuditLog } from './auditLog.model.js';
+
+// The field that names a document of each entity type, for the list.
+const ENTITY_NAME_FIELDS = Object.freeze({
+  [AUDIT_ENTITY_TYPES.USER]: 'name',
+  [AUDIT_ENTITY_TYPES.PRODUCT]: 'title',
+  [AUDIT_ENTITY_TYPES.VARIANT]: 'sku',
+  [AUDIT_ENTITY_TYPES.SHIPPING_ZONE]: 'name',
+  [AUDIT_ENTITY_TYPES.COUPON]: 'code',
+  [AUDIT_ENTITY_TYPES.ORDER]: 'orderNumber',
+  [AUDIT_ENTITY_TYPES.RETURN_REQUEST]: 'orderNumber',
+});
 
 // Writes one entry. There is no update or delete function on purpose: the log
 // is append-only.
@@ -53,6 +66,55 @@ export const recordAudit = async (entry, { session } = {}) => {
   return auditLog.save({ session });
 };
 
+// The names of the documents of one entity type, as a Map of id -> name.
+// An entity type is the name of its model, so the model is taken from Mongoose's
+// registry: this module still imports no business module. Names are read now,
+// not stored in the entry, so a renamed product shows its new title.
+const findNames = async (entityType, ids) => {
+  const field = ENTITY_NAME_FIELDS[entityType];
+  const documents = await mongoose
+    .model(entityType)
+    .find({ _id: { $in: ids } })
+    .select(field)
+    .lean();
+
+  return new Map(
+    documents.map((document) => [String(document._id), document[field]]),
+  );
+};
+
+// Adds actorName and entityName to the entries of one page. One query for each
+// entity type on the page (users include the actors), never one for each entry.
+// null: the document no longer exists.
+const addNames = async (auditLogs) => {
+  const idsByType = new Map();
+  const want = (entityType, id) => {
+    if (!idsByType.has(entityType)) idsByType.set(entityType, []);
+    idsByType.get(entityType).push(id);
+  };
+  for (const { actorId, entityType, entityId } of auditLogs) {
+    want(AUDIT_ENTITY_TYPES.USER, actorId);
+    want(entityType, entityId);
+  }
+
+  const namesByType = new Map(
+    await Promise.all(
+      [...idsByType].map(async ([entityType, ids]) => [
+        entityType,
+        await findNames(entityType, ids),
+      ]),
+    ),
+  );
+  const getName = (entityType, id) =>
+    namesByType.get(entityType).get(String(id)) ?? null;
+
+  return auditLogs.map((auditLog) => ({
+    ...auditLog.toJSON(),
+    actorName: getName(AUDIT_ENTITY_TYPES.USER, auditLog.actorId),
+    entityName: getName(auditLog.entityType, auditLog.entityId),
+  }));
+};
+
 // One page of entries plus the total for the same filter (same convention as
 // listUsers). Returns data only; the controller builds the HTTP "meta".
 export const listAuditLogs = async (query) => {
@@ -82,5 +144,5 @@ export const listAuditLogs = async (query) => {
     AuditLog.countDocuments(filter),
   ]);
 
-  return { auditLogs, total };
+  return { auditLogs: await addNames(auditLogs), total };
 };
