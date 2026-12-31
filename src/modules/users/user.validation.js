@@ -72,19 +72,31 @@ export const createStaffUserSchema = z.object({
 // fields are spread in from the shared schema (spread syntax is what the Zod
 // docs recommend over .extend()).
 // - role: any role, customers included. This is a search, not a creation.
+// - staff: "true" only, every staff role in one list (like inStock on the
+//   product list, "false" would only be a second way to say "no filter"). Not
+//   together with role: the two would contradict or repeat each other.
 // - email: a partial, case-insensitive search text, not a full address, so
 //   it is not emailSchema. Emails are stored lowercase, so the text is
 //   lowercased here instead of using a case-insensitive regex.
-export const listUsersQuerySchema = z.object({
-  ...paginationSchema.shape,
-  role: z.enum(ROLES, { error: 'Invalid role' }).optional(),
-  email: requiredString('Email')
-    .trim()
-    .toLowerCase()
-    .min(1, { error: 'Email search cannot be empty' })
-    .max(EMAIL_MAX, { error: 'Email is too long' })
-    .optional(),
-});
+export const listUsersQuerySchema = z
+  .object({
+    ...paginationSchema.shape,
+    role: z.enum(ROLES, { error: 'Invalid role' }).optional(),
+    staff: z
+      .literal('true', { error: 'staff can only be true' })
+      .transform(() => true)
+      .optional(),
+    email: requiredString('Email')
+      .trim()
+      .toLowerCase()
+      .min(1, { error: 'Email search cannot be empty' })
+      .max(EMAIL_MAX, { error: 'Email is too long' })
+      .optional(),
+  })
+  .refine(({ role, staff }) => !(role && staff), {
+    error: 'Send role or staff, not both',
+    path: ['staff'],
+  });
 
 // PATCH /admin/users/:id/role. Any role: the admin may also move a staff
 // member back to customer, or promote someone to admin.

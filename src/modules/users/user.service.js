@@ -37,13 +37,17 @@ export const createStaffUser = async (staffData) => {
 // One page of users plus the total that matches the same filter.
 // Returns data only; the controller builds the HTTP "meta" from it.
 export const listUsers = async (query) => {
-  const { role, email, page, limit } = query;
+  const { role, staff, email, page, limit } = query;
 
   // Keys are added only when the filter is used, so a missing filter never
   // becomes { role: undefined }.
   const filter = {};
   if (role) {
     filter.role = role;
+  }
+  if (staff) {
+    // A copy: STAFF_ROLES is frozen, and Mongoose casts the array in place.
+    filter.role = { $in: [...STAFF_ROLES] };
   }
   if (email) {
     // Partial match anywhere in the email. An unanchored regex cannot use the
