@@ -201,8 +201,18 @@ export const forgotPassword = async ({ email }) => {
     'If you did not ask for this, ignore this email. Your password stays the same.',
   ].join('\n');
 
+  // A button, because a mail app does not turn every address in plain text into a
+  // link (http://localhost is one). Nothing typed by a user goes into this HTML.
+  const href = resetLink.toString().replaceAll('&', '&amp;');
+  const html = [
+    '<p>We received a request to reset your password.</p>',
+    `<p><a href="${href}" style="display:inline-block;padding:12px 20px;background:#14532d;color:#ffffff;text-decoration:none;border-radius:6px">Choose a new password</a></p>`,
+    `<p>The button works for ${expiresInMinutes} minutes.</p>`,
+    '<p>If you did not ask for this, ignore this email. Your password stays the same.</p>',
+  ].join('');
+
   try {
-    await sendEmail(user.email, 'Reset your password', text);
+    await sendEmail(user.email, 'Reset your password', text, html);
   } catch (error) {
     // No email went out, so the stored token can never be used: remove it.
     // Conditional and atomic: only if the stored hash is still this request's.

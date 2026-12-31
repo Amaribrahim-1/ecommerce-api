@@ -20,13 +20,14 @@ export const disableEmails = () => {
   isSendingEnabled = false;
 };
 
-// Sends a plain-text email. Resend does not throw when it refuses an email: it
+// Sends an email: the plain text, and an HTML version when one is given (for a
+// button; mail apps that do not show HTML use the text). Resend does not throw when it refuses an email: it
 // returns { data, error }. Turning that error into a thrown Error means a
 // caller cannot miss a failure, and Express 5 forwards it to the error handler.
 // A plain Error, not AppError: the failure is ours, so the client gets a
 // generic 500 and Resend's details (the cause) only reach the server log.
 // Returns null when emails are turned off: Resend is not called at all.
-export const sendEmail = async (to, subject, content) => {
+export const sendEmail = async (to, subject, content, html) => {
   if (!isSendingEnabled) return null;
 
   const { data, error } = await resend.emails.send({
@@ -34,6 +35,7 @@ export const sendEmail = async (to, subject, content) => {
     to,
     subject,
     text: content,
+    ...(html && { html }),
   });
 
   if (error) {
