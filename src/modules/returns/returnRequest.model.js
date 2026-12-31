@@ -48,7 +48,13 @@ const statusHistoryEntrySchema = new mongoose.Schema(
       immutable: true,
       enum: Object.values(RETURN_STATUSES),
     },
-    at: { type: Date, required: true, immutable: true, default: Date.now },
+    // Not Date.now itself: see the same field on the order.
+    at: {
+      type: Date,
+      required: true,
+      immutable: true,
+      default: () => new Date(),
+    },
     by: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'User',

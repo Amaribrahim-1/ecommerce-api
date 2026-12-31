@@ -152,7 +152,14 @@ const statusHistoryEntrySchema = new mongoose.Schema(
       immutable: true,
       enum: Object.values(ORDER_STATUSES),
     },
-    at: { type: Date, required: true, immutable: true, default: Date.now },
+    // A function that asks for the time, not Date.now itself: that would keep the
+    // real clock even when the seed sets another time (scripts/seed/clock.js).
+    at: {
+      type: Date,
+      required: true,
+      immutable: true,
+      default: () => new Date(),
+    },
     by: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'User',
