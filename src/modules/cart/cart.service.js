@@ -150,7 +150,7 @@ export const getCart = async (userId, { session } = {}) => {
     transform: (doc, id) => doc ?? id,
     populate: {
       path: 'productId',
-      select: 'title categoryId isActive',
+      select: 'title slug images categoryId isActive',
       populate: {
         path: 'categoryId',
         select: 'isActive',
@@ -173,6 +173,10 @@ export const getCart = async (userId, { session } = {}) => {
       variantId: variant._id,
       productId: product?._id ?? null,
       title: product?.title ?? null,
+      // To link back to the product page, and its picture: the first image,
+      // as on the product list. image is left out when there is none.
+      slug: product?.slug ?? null,
+      image: product?.images?.[0],
       sku: variant.sku ?? null,
       size: variant.size ?? null,
       color: variant.color ?? null,
