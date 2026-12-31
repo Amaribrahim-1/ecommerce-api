@@ -28,6 +28,7 @@ import {
   PAYMENT_STATUSES,
 } from './order.constants.js';
 import { Order } from './order.model.js';
+import { sendOrderEmail } from './orderEmail.service.js';
 import { createOrderNumber } from './orderNumber.service.js';
 
 // One step of the journey, without the id of who did it.
@@ -90,14 +91,15 @@ const toCustomerOrder = (order) => ({
 // conflict, and transaction() runs the callback again with fresh data (MongoDB
 // Manual, "In-progress Transactions and Write Conflicts"). So a double click
 // finds an empty cart the second time, and does not make a second order.
-// Because it may run more than once, nothing that cannot be undone (an email,
-// for example) belongs inside.
+// Because it may run more than once, nothing that cannot be undone belongs
+// inside. So the confirmation email is sent after it, and without await: see
+// sendOrderEmail.
 // user: req.currentUser, loaded with its addresses.
 export const placeOrder = async (user, data) => {
   // In memory only (the addresses are inside the user), so it needs no session.
   const address = findAddressOrThrow(user, data.addressId);
 
-  return mongoose.connection.transaction(async (session) => {
+  const placedOrder = await mongoose.connection.transaction(async (session) => {
     const quote = await priceCart(user, data, { session });
 
     // A price, the shipping fee or the coupon changed after the customer saw the
@@ -159,6 +161,10 @@ export const placeOrder = async (user, data) => {
 
     return toCustomerOrder(order);
   });
+
+  sendOrderEmail(ORDER_STATUSES.PENDING, placedOrder, user);
+
+  return placedOrder;
 };
 
 // One row of the orders list: enough to recognise the order and see where it is.
@@ -224,13 +230,27 @@ const explainRefusedChange = async (orderFilter, session) => {
   );
 };
 
+// One order with its customer's contact data in userId, as toStaffOrder needs it.
+// null when there is no such order.
+// A function that changes an order calls this as the last step of its transaction,
+// with the session (without it, the read would still see the old status). If it
+// were after the transaction and failed, the change would stay, but the client
+// would get an error and the customer would never get the email: a second try is
+// refused, because the order has already moved. Inside, everything is undone and
+// the second try works.
+const findOrderWithCustomer = (orderId, { session = null } = {}) =>
+  Order.findById(orderId)
+    .populate({ path: 'userId', select: 'name email phone' })
+    .session(session);
+
 // Cancels one order, for whoever may do it. It knows nothing about roles: the
 // caller says which order (orderFilter) and from which statuses
 // (allowedStatuses). The callers are cancelMyOrder (the customer) and
 // cancelOrderAsStaff.
 // Everything is saved together or not at all; same rules as placeOrder.
 // actor: who cancels, written on the order and in the audit log.
-// Returns the order document after the change; the caller shapes the answer.
+// Returns the order document after the change, with the customer in userId; the
+// caller shapes the answer.
 const cancelOrder = async (actor, orderFilter, { allowedStatuses, reason }) =>
   mongoose.connection.transaction(async (session) => {
     const now = new Date();
@@ -309,9 +329,9 @@ const cancelOrder = async (actor, orderFilter, { allowedStatuses, reason }) =>
       { session },
     );
 
-    // Only for the answer: oldOrder still shows the old status. With the session,
-    // so it sees the change made above.
-    return Order.findById(oldOrder._id).session(session);
+    // Only for the answer: oldOrder still shows the old status. See
+    // findOrderWithCustomer for why it is read in here.
+    return findOrderWithCustomer(oldOrder._id, { session });
   });
 
 // POST /users/me/orders/:id/cancel. The customer's rules: only their own order
@@ -319,13 +339,17 @@ const cancelOrder = async (actor, orderFilter, { allowedStatuses, reason }) =>
 // preparing it.
 // user: req.currentUser. reason: undefined when the customer gave none.
 export const cancelMyOrder = async (user, orderId, reason) => {
-  const order = await cancelOrder(
+  const cancelledOrder = await cancelOrder(
     user,
     { _id: orderId, userId: user._id },
     { allowedStatuses: CUSTOMER_CANCELLABLE_STATUSES, reason },
   );
+  const order = toCustomerOrder(cancelledOrder);
 
-  return toCustomerOrder(order);
+  // After the transaction and without await: see sendOrderEmail.
+  sendOrderEmail(ORDER_STATUSES.CANCELLED, order, user);
+
+  return order;
 };
 
 // One row of the staff queue: the customer's row, plus what staff need to choose
@@ -448,10 +472,7 @@ const toStaffOrder = (order) => ({
 
 // GET /admin/orders/:id. Any customer's order, so the id alone finds it.
 export const getOrder = async (orderId) => {
-  const order = await Order.findById(orderId).populate({
-    path: 'userId',
-    select: 'name email phone',
-  });
+  const order = await findOrderWithCustomer(orderId);
   if (!order) throw new AppError('Order not found', 404);
 
   return toStaffOrder(order);
@@ -463,15 +484,17 @@ export const getOrder = async (orderId) => {
 // afterwards with a stock adjustment (reason: damaged).
 // actor: the staff member. reason: always there (cancelOrderSchema).
 export const cancelOrderAsStaff = async (actor, orderId, reason) => {
-  await cancelOrder(
+  const cancelledOrder = await cancelOrder(
     actor,
     { _id: orderId },
     { allowedStatuses: CANCELLABLE_STATUSES, reason },
   );
+  const order = toStaffOrder(cancelledOrder);
 
-  // Not the order cancelOrder returns: its userId is only an id, and staff need
-  // the customer's name and contact. After the transaction, as in moveOrder.
-  return getOrder(orderId);
+  // The email goes to the customer, not to the staff member who cancelled.
+  sendOrderEmail(ORDER_STATUSES.CANCELLED, order, order.customer);
+
+  return order;
 };
 
 // Moves one order a single step forward. fromStatus is the status the order must
@@ -492,7 +515,7 @@ const moveOrder = async (
 ) => {
   const toStatus = NEXT_ORDER_STATUS[fromStatus];
 
-  await mongoose.connection.transaction(async (session) => {
+  const movedOrder = await mongoose.connection.transaction(async (session) => {
     // As in cancelOrder, the check is inside the filter. When two staff members
     // press the same button together, the second one finds no order in
     // fromStatus any more.
@@ -531,11 +554,16 @@ const moveOrder = async (
       },
       { session },
     );
-  });
 
-  // After the transaction, not inside it: getOrder reads without the session, so
-  // inside it would still see the old status.
-  return getOrder(orderId);
+    return findOrderWithCustomer(orderId, { session });
+  });
+  const order = toStaffOrder(movedOrder);
+
+  // Every move asks; only shipped and delivered have an email. After the
+  // transaction and without await: see sendOrderEmail.
+  sendOrderEmail(toStatus, order, order.customer);
+
+  return order;
 };
 
 // The staff steps, one for each button. Each one only says where it starts.
@@ -601,7 +629,7 @@ const explainRefusedPayment = async (orderId, session) => {
 // placeOrder.
 // actor: the staff member who confirms, kept on the order and in the audit log.
 export const markOrderPaid = async (actor, orderId) => {
-  await mongoose.connection.transaction(async (session) => {
+  const paidOrder = await mongoose.connection.transaction(async (session) => {
     // The same three conditions as in getAllowedActions, which is only advice for
     // the screen. Here they are the guard: of two clicks, the second one finds no
     // unpaid order any more, so the first paidAt is never replaced.
@@ -637,10 +665,11 @@ export const markOrderPaid = async (actor, orderId) => {
       },
       { session },
     );
+
+    return findOrderWithCustomer(orderId, { session });
   });
 
-  // After the transaction, as in moveOrder.
-  return getOrder(orderId);
+  return toStaffOrder(paidOrder);
 };
 
 // Is one of these variants in an order that can still be cancelled? Asked by
