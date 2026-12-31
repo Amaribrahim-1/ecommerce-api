@@ -4,11 +4,13 @@ import { validation } from '../../common/middlewares/validation.js';
 import { authenticate, authorize } from '../auth/auth.middleware.js';
 import {
   createCategorySchema,
+  listCategoriesQuerySchema,
   updateCategorySchema,
 } from './category.validation.js';
 import {
   createCategoryController,
   deleteCategoryController,
+  listStaffCategoriesController,
   updateCategoryController,
 } from './category.controller.js';
 import { idParamsSchema } from '../../common/validators/objectIdSchema.js';
@@ -25,6 +27,10 @@ categoryAdminRouter.use(
 
 categoryAdminRouter
   .route('/')
+  .get(
+    validation({ query: listCategoriesQuerySchema }),
+    listStaffCategoriesController,
+  )
   .post(validation({ body: createCategorySchema }), createCategoryController);
 
 categoryAdminRouter

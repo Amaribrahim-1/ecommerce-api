@@ -5,6 +5,7 @@ import {
   deleteCategory,
   getActiveCategoryBySlug,
   listActiveCategories,
+  listStaffCategories,
   updateCategory,
 } from './category.service.js';
 
@@ -35,6 +36,14 @@ export const deleteCategoryController = async (req, res) => {
 
 export const listActiveCategoriesController = async (req, res) => {
   const { categories, total } = await listActiveCategories(req.validated.query);
+  const meta = buildPaginationMeta({ ...req.validated.query, total });
+
+  sendSuccess(res, 200, { categories }, meta);
+};
+
+// GET /admin/categories. Staff only (category.admin.routes.js).
+export const listStaffCategoriesController = async (req, res) => {
+  const { categories, total } = await listStaffCategories(req.validated.query);
   const meta = buildPaginationMeta({ ...req.validated.query, total });
 
   sendSuccess(res, 200, { categories }, meta);

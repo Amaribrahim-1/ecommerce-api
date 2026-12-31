@@ -94,6 +94,39 @@ export const listActiveCategories = async ({ page, limit }) => {
   return { categories, total };
 };
 
+// GET /admin/categories: one page of all categories, hidden ones included, each
+// with the number of its products (hidden products count too: any product stops
+// a category from being deleted). Sorted like the public list.
+export const listStaffCategories = async ({ page, limit }) => {
+  const skip = (page - 1) * limit;
+
+  const [categories, total] = await Promise.all([
+    Category.find()
+      .collation(CATEGORY_NAME_COLLATION)
+      .sort({ name: 1 })
+      .skip(skip)
+      .limit(limit),
+    Category.countDocuments(),
+  ]);
+
+  // One query for the counts of the whole page, not one for each category.
+  const counts = await Product.aggregate([
+    { $match: { categoryId: { $in: categories.map(({ _id }) => _id) } } },
+    { $group: { _id: '$categoryId', count: { $sum: 1 } } },
+  ]);
+  const countById = new Map(
+    counts.map(({ _id, count }) => [String(_id), count]),
+  );
+
+  return {
+    categories: categories.map((category) => ({
+      ...category.toJSON(),
+      productCount: countById.get(String(category._id)) ?? 0,
+    })),
+    total,
+  };
+};
+
 // A hidden category and an unknown slug give the same 404 and message, so a
 // shopper cannot tell them apart. Served by the unique slug index.
 export const getActiveCategoryBySlug = async (slug) => {
