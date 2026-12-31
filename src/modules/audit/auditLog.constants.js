@@ -22,6 +22,8 @@ export const AUDIT_ACTIONS = Object.freeze({
   COUPON_CHANGED: 'coupon.changed',
   ORDER_STATUS_CHANGED: 'order.status_changed',
   ORDER_PAYMENT_STATUS_CHANGED: 'order.payment_status_changed',
+  RETURN_REQUEST_STATUS_CHANGED: 'return_request.status_changed',
+  RETURN_REQUEST_REFUND_STATUS_CHANGED: 'return_request.refund_status_changed',
 });
 
 // The model name of the changed document. entityType + entityId together point
@@ -33,6 +35,7 @@ export const AUDIT_ENTITY_TYPES = Object.freeze({
   SHIPPING_ZONE: 'ShippingZone',
   COUPON: 'Coupon',
   ORDER: 'Order',
+  RETURN_REQUEST: 'ReturnRequest',
 });
 
 // Why a stock change happened. The audit log is the stock ledger (P1-T08), so

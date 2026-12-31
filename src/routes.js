@@ -16,6 +16,8 @@ import { checkoutRouter } from './modules/checkout/checkout.routes.js';
 import { orderRouter } from './modules/orders/order.routes.js';
 import { myOrderRouter } from './modules/orders/order.me.routes.js';
 import { orderAdminRouter } from './modules/orders/order.admin.routes.js';
+import { myReturnRequestRouter } from './modules/returns/returnRequest.me.routes.js';
+import { returnRequestAdminRouter } from './modules/returns/returnRequest.admin.routes.js';
 import { reportAdminRouter } from './modules/reports/report.admin.routes.js';
 
 // The root router, mounted under /api/v1 in app.js. It only decides the prefix
@@ -56,8 +58,14 @@ apiRouter.use('/checkout', checkoutRouter);
 
 apiRouter.use('/orders', orderRouter);
 
+// Before myOrderRouter: after it, the token of
+// /users/me/orders/:id/return-requests would be checked twice.
+apiRouter.use('/users/me', myReturnRequestRouter);
+
 apiRouter.use('/users/me/orders', myOrderRouter);
 
 apiRouter.use('/admin/orders', orderAdminRouter);
+
+apiRouter.use('/admin/return-requests', returnRequestAdminRouter);
 
 apiRouter.use('/admin/reports', reportAdminRouter);
