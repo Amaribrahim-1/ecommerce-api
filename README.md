@@ -237,7 +237,6 @@ A request passes through **route → validation → controller → service → m
 - The rate limits are counted in the memory of one process. A restart clears them, and two processes count separately.
 - Mongoose adds new indexes at start, but never changes or removes an old one. Do that by hand.
 - Requests are logged in development only.
-- `npm audit` reports known problems in some of the installed packages (on 2026-12-31: one critical, in a package that only the development tools use, and five moderate, two of them in `mongoose` and `mongodb`). Each has a fixed version. They were not updated yet.
 
 **Emails**
 
