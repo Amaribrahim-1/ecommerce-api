@@ -1,6 +1,6 @@
 # E-commerce API
 
-The backend REST API of an online store with one merchant, built to practise Node.js backend work. It has no user interface: you call it with Postman, or from a web frontend in another repo.
+The backend REST API of an online store with one merchant, built to practise Node.js backend work. It has no user interface: you call it with Postman, or from the web frontend in [ecommerce-web](https://github.com/Amaribrahim-1/ecommerce-web).
 
 **What it does**
 
