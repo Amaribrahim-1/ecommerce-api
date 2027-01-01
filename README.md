@@ -2,6 +2,8 @@
 
 The backend REST API of an online store with one merchant, built to practise Node.js backend work. It has no user interface: you call it with Postman, or from the web frontend in [ecommerce-web](https://github.com/Amaribrahim-1/ecommerce-web).
 
+**Live:** [the store](https://ecommerce-web-rho-nine.vercel.app) and [the API documentation](https://ecommerce-web-rho-nine.vercel.app/api/v1/docs/). The server is on a free plan and sleeps when nobody uses it, so the first request can take about a minute.
+
 **What it does**
 
 - **Customers** register, log in, reset a forgotten password and save delivery addresses. They browse and search products, fill a cart, ask for a quote (prices, coupon, shipping) and place orders paid by Cash on Delivery. They follow and cancel their orders, and ask to return a delivered item.
@@ -238,8 +240,10 @@ A request passes through **route → validation → controller → service → m
 
 ## Known limitations
 
-**Before you deploy it**
+**Hosting**
 
+- The live copy runs on Render (free plan), with the frontend on Vercel. The site calls the API through its own address, because some networks cannot reach `onrender.com`.
+- On the live copy `TRUST_PROXY_HOPS` is `4`, the number of proxies between a visitor of the site and the server. A caller of the Render address has one proxy fewer, so it can send a false `X-Forwarded-For` and avoid the login limit. Strong passwords are the protection there.
 - Behind a reverse proxy, set `TRUST_PROXY_HOPS` to the number of proxies. With the default `0`, all visitors look like one address and share one login limit. The limits of `100` in the quick start are for development only: use the defaults.
 - The server listens on `localhost` by default. Behind a hosting platform or in a container, set `HOST=0.0.0.0`.
 - On a brand-new database, the server accepts requests before MongoDB has finished building the unique indexes. In tests this gap was 0.1 seconds on an idle computer and almost 3 on a busy one. A duplicate that gets in during it also stops that index from ever being built, and the server says nothing. So start the server once and wait a little before the first users come. `npm run seed` waits for the indexes, the server does not.

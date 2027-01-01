@@ -1546,3 +1546,7 @@ The learner brought deployment into the project after the MVP was finished (`01-
 - **Code:** a `HOST` setting (default `localhost`, `0.0.0.0` on Render), and a rewrite to `index.html` in the frontend.
 - **Accepted limits:** the free service sleeps after 15 minutes without requests and takes about a minute to wake. Without a verified domain, Resend delivers only to the owner of the account.
 - The main Postman collection is not added to the repo: Swagger UI covers reading and trying the endpoints.
+- **Live:** https://ecommerce-web-rho-nine.vercel.app (site) and the API on Render, reached by the browser as `https://ecommerce-web-rho-nine.vercel.app/api/v1`.
+- **The site proxies `/api/*` to Render** (`vercel.json` of the frontend): the network of the learner cannot reach `onrender.com`.
+- **`TRUST_PROXY_HOPS=4`,** measured on the live service: visitor, Vercel, Cloudflare, Render. A direct call to Render has 3, so a forged `X-Forwarded-For` there avoids the login limit. Accepted for a demo store; closing it needs a secret that only the proxy sends.
+- **Costs:** Render asked for a payment card. The build spend limit is $0. Outbound bandwidth over the free amount would be billed.
