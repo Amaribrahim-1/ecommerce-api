@@ -58,7 +58,7 @@ async function start() {
   }
   console.log('MongoDB connected');
 
-  httpServer = app.listen(config.port, 'localhost', () => {
+  httpServer = app.listen(config.port, config.host, () => {
     console.log(`Server listening on port ${config.port} (${config.env})`);
   });
   // Without this, a port already in use would be an uncaught 'error' event.

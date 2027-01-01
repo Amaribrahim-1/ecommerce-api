@@ -9,6 +9,9 @@ const envSchema = z
       .enum(['development', 'production', 'test'])
       .default('development'),
     PORT: z.coerce.number().int().min(1).max(65535),
+    // The network interface the server listens on. The default accepts only
+    // this computer. A hosting platform needs 0.0.0.0, every interface.
+    HOST: z.string().min(1).default('localhost'),
     // Not z.url(): it uses the WHATWG URL parser, which rejects the multi-host
     // "legacy" Atlas string (mongodb://host1:27017,host2:27017,.../db).
     // Only the scheme is checked here; the driver validates the rest on connect.
@@ -162,6 +165,7 @@ export const config = Object.freeze({
   env: env.NODE_ENV,
   isProduction: env.NODE_ENV === 'production',
   port: env.PORT,
+  host: env.HOST,
   db: Object.freeze({
     uri: env.MONGODB_URI,
   }),
