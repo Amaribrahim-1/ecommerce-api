@@ -113,7 +113,6 @@ Do not plan or build these until they have been studied and brought back in:
 - Stock reservation with expiry and its scheduled job.
 - File upload: Multer, Sharp, cloud storage.
 - Automated tests (unit, integration, e2e).
-- Swagger / OpenAPI docs.
 - Guest carts. Per-user coupon usage limit. Tax.
 
-Out of scope entirely: AI shopping chat (EC-14, EC-AI-*), mobile and web UI (EC-15, section 08), Docker, HTTPS and backups.
+Out of scope entirely: AI shopping chat (EC-14, EC-AI-*), mobile (EC-15), Docker, HTTPS and backups. The web UI (section 08) is not in these tasks: it lives in its own repo, `../E-Commerce-Web`.

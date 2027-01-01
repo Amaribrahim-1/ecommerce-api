@@ -14,11 +14,11 @@ This is a **learning project**: a single-merchant e-commerce **backend REST API*
 
 ## Scope
 
-- Backend only. No frontend, mobile, or AI-assistant work.
+- This repo is backend only. No frontend, mobile, or AI-assistant work here. The web frontend is a separate repo next to this one (`../E-Commerce-Web`), built by Claude in its own sessions; what it needs from this API is listed in its `docs/api-gaps.md`.
 - Agreed stack: Node.js (current LTS), **Express 5**, **MongoDB + Mongoose**, **Zod**, **JavaScript only** (no TypeScript for now). Emails: **Resend**. API testing and docs: **Postman**.
 - Use the **latest stable version** of every package unless there is a known problem. Verify first (see "Verify before you advise").
 - MVP in one paragraph: accounts and roles (admin, catalog manager, order operator, customer) with ownership checks; categories, products and variants with SKU-level stock; search, filter, sort and pagination; cart; coupons; checkout quote; orders with price snapshots and atomic stock deduction; Cash on Delivery only; order fulfilment status flow and cancellation; audit log.
-- Deferred until the learner has studied them: payment gateway, webhooks, file upload, automated tests, Swagger/OpenAPI, stock reservation with expiry. Do not plan or build these unless the learner brings them back in.
+- Deferred until the learner has studied them: payment gateway, webhooks, file upload, automated tests, stock reservation with expiry. Do not plan or build these unless the learner brings them back in.
 
 ## Mentor role
 
