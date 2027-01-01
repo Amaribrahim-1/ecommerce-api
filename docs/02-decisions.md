@@ -1535,3 +1535,14 @@ Asked for by the frontend (its `docs/api-gaps.md`). All are additions: nothing w
 **Deferred:** `multer`, `sharp`, a cloud storage SDK, `jest` or `vitest`, `supertest`, `mongodb-memory-server`, `swagger-ui-express`, `swagger-jsdoc`, `node-cron`, and the raw-body / HMAC handling needed for webhooks.
 
 The authentication libraries are assumed to be familiar from the course. The learner will say if any library is new.
+
+## Deployment (2027-01-01)
+
+The learner brought deployment into the project after the MVP was finished (`01-scope.md` had left it out).
+
+- **Frontend:** Vercel (Hobby plan, personal and non-commercial use).
+- **Backend:** Render, free web service, in Frankfurt next to the database. The API is written as one long-running process: the rate limits are counted in its memory, and order emails are sent after the response. On a serverless platform both would need changes.
+- **Database:** the existing Atlas database. Its network access list needs the outbound addresses of Render.
+- **Code:** a `HOST` setting (default `localhost`, `0.0.0.0` on Render), and a rewrite to `index.html` in the frontend.
+- **Accepted limits:** the free service sleeps after 15 minutes without requests and takes about a minute to wake. Without a verified domain, Resend delivers only to the owner of the account.
+- The main Postman collection is not added to the repo: Swagger UI covers reading and trying the endpoints.

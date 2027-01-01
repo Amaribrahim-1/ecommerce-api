@@ -1,13 +1,9 @@
 # Postman files
 
-| File                                     | What it is                                                                                       |
-| ---------------------------------------- | ------------------------------------------------------------------------------------------------ |
-| `permissions.postman_collection.json`    | Every endpoint called as every role, and the real work of each role. Its tests check the answers |
-| `permissions.postman_environment.json`   | The variables of that collection, with the passwords left empty                                  |
-| `ecommerce-api.postman_collection.json`  | **Not here yet.** The main collection: the requests used while building the API                  |
-| `ecommerce-api.postman_environment.json` | **Not here yet.** The variables of the main collection                                           |
-
-The main collection exists only in the Postman app of the person who built the API. [Export the main collection](#export-the-main-collection) says how to add it. Until then everything here works without it: the permissions collection calls all the endpoints, so it also serves as the list of example requests.
+| File                                   | What it is                                                                                       |
+| -------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| `permissions.postman_collection.json`  | Every endpoint called as every role, and the real work of each role. Its tests check the answers |
+| `permissions.postman_environment.json` | The variables of that collection, with the passwords left empty                                  |
 
 ## Use the permissions collection
 
@@ -34,33 +30,4 @@ Use it on a **development database only**. Each run leaves test orders and accou
 - In a request, always write the name, for example `{{adminPassword}}`, never the password itself.
 - After a run the environment holds real tokens. Do not export the environment of the permissions collection again: the file in this folder is already right.
 
-## Export the main collection
-
-**1. Clean it first.** A password typed in a request body, a token in the **Authorization** tab and a saved example response all go into the file. Replace the first two with `{{names}}` and delete examples that show a token.
-
-**2. Export the collection.**
-
-1. Select **Collections** in the sidebar.
-2. Next to the main collection, select **View more actions** (the three dots) > **More** > **Export collection**.
-3. Choose the reason **Store in a Git repo**. Postman then looks for secrets.
-4. If it finds one, select **Move to Vault**. Do not select **Export anyway**.
-5. Select **Export Collection** and save the file as `postman/ecommerce-api.postman_collection.json`.
-
-If Postman does not ask for a reason, select **Export JSON** in the window that opens.
-
-**3. Export the environment**, if the main collection uses one.
-
-1. Select **Environments** in the sidebar.
-2. Next to the environment, select **View more actions** > **Export**. The file downloads at once.
-3. Move it to `postman/ecommerce-api.postman_environment.json`.
-4. Open it in the editor. Every password, token and key must have `"value": ""`. Empty the ones that do not.
-
-**4. Check the files before you commit them**, from the root of the repo:
-
-```bash
-node scripts/check-postman.js
-```
-
-It names the request and the kind of secret, never the value. It must say `nothing found` for every file. It only knows common names and shapes, so also read the change yourself with `git diff --cached` after `git add`.
-
-If a real secret was already committed, deleting it in a new commit is not enough, because it stays in the history. Change the secret itself: a new password, a new API key, a new `JWT_SECRET`.
+`node scripts/check-postman.js`, from the root of the repo, checks the files in this folder for secrets.
